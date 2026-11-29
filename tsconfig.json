@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "ES2024.Promise", "DOM", "DOM.Iterable"],
+    "types": ["node", "bun", "vite/client"],
+    "strict": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "noEmit": true
+  },
+  "include": [".vitepress/config.mts", ".vitepress/theme/**/*", "vite*.mts", "scripts/**/*.mts", "tests/ui/**/*.ts", "courses/**/*.ts"],
+  "exclude": ["node_modules", ".vitepress/cache", ".vitepress/dist"]
+}

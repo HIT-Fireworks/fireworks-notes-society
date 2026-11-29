@@ -19,7 +19,7 @@ export default ({ command }: ConfigEnv) => {
     head: [
       ["link", { rel: "icon", href: "/logo.png" }],
       ["link", { rel: "stylesheet", href: "/assets/style.css?v=12" }],
-      ["script", { type: "module", src: "/assets/course-resource.js?v=12" }],
+      ["script", { type: "module", src: "/assets/course-resource.js?v=13" }],
     ],
     buildConcurrency: 8,
     vite: {
@@ -30,7 +30,7 @@ export default ({ command }: ConfigEnv) => {
       ],
     },
     async buildEnd(siteConfig) {
-      await publishPreparedCourseCatalog(siteConfig.outDir, siteConfig.mpa);
+      await publishPreparedCourseCatalog(siteConfig.outDir, siteConfig.mpa ?? false);
     },
     themeConfig: {
       // https://vitepress.dev/reference/default-theme-config

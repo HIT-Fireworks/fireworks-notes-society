@@ -39,16 +39,21 @@ const coursesByCode = new Map(
   catalog.courses.map((course) => [course.code, course]),
 );
 
-const manifest = readManifestJson<any>(courseCatalogSourceFiles()[0]);
+type CurriculumRecord = Record<string, unknown> & { course_code?: string; course_name?: string; source_plan: string };
+const manifest = readManifestJson<{
+  curriculum_records: CurriculumRecord[];
+  curriculum_plans: { plan_id: string }[];
+  course_descriptors: { course_code: string; course_name?: string }[];
+  repositories: { course_codes?: string[] }[];
+}>(courseCatalogSourceFiles()[0]);
 
-
-const recordsByCode = new Map<string, any[]>();
+const recordsByCode = new Map<string | undefined, CurriculumRecord[]>();
 for (const record of manifest.curriculum_records) {
   const records = recordsByCode.get(record.course_code) ?? [];
   records.push(record);
   recordsByCode.set(record.course_code, records);
 }
-const descriptorByCode = new Map<string, any>(
+const descriptorByCode = new Map(
   manifest.course_descriptors.map((item) => [item.course_code, item]),
 );
 
@@ -62,8 +67,8 @@ test("课程名称与检索别名只来自同一课程代码，不继承合仓�
           (record) => record.course_name,
         ),
       ]
-        .filter((name) => typeof name === "string" && name.trim())
-        .map((name: string) => name.trim()),
+        .filter((name): name is string => typeof name === "string" && name.trim() !== "")
+        .map((name) => name.trim()),
     );
     if (officialNames.size) {
       assert.ok(
@@ -88,7 +93,7 @@ test("课程名称与检索别名只来自同一课程代码，不继承合仓�
 });
 
 test("同仓课程共享完整仓库资料树并保留各自课程元数据", () => {
-  const sortedValues = (records, field: string) => [...new Set(records.map((record) => String(record[field] ?? "").trim()).filter(Boolean))].sort();
+  const sortedValues = (records: CurriculumRecord[], field: string) => [...new Set(records.map((record) => String(record[field] ?? "").trim()).filter(Boolean))].sort();
   const byRepository = new Map<string, string>();
   for (const course of catalog.courses) {
     const detail = details.get(course.code)!;
@@ -402,10 +407,15 @@ test("缺少上游身份证据的旧课程记录会被明确拒绝", () => {
 });
 
 test("冻结旧输入的课程身份投影仍严格小于 5MiB", () => {
-  const fixture = JSON.parse(readFileSync(new URL("./fixtures/course-catalog-baseline.json", import.meta.url), "utf8"));
-  const expand = (table) => table.rows.map((row) => Object.fromEntries(table.columns.map((key, index) => [key, row[index]])));
-  const input = Object.fromEntries(Object.entries(fixture.tables).map(([key, table]) => [key, expand(table)]));
-  const result = buildCourseCatalog(input as Parameters<typeof buildCourseCatalog>[0]);
+  type Table = { columns: string[]; rows: unknown[][] };
+  const fixture: { tables: Record<string, Table> } = JSON.parse(readFileSync(new URL("./fixtures/course-catalog-baseline.json", import.meta.url), "utf8"));
+  const expand = (table: Table) => table.rows.map((row) => Object.fromEntries(table.columns.map((key, index) => [key, row[index]])));
+  const result = buildCourseCatalog({
+    curriculum_plans: expand(fixture.tables.curriculum_plans),
+    curriculum_records: expand(fixture.tables.curriculum_records),
+    course_descriptors: expand(fixture.tables.course_descriptors),
+    repositories: expand(fixture.tables.repositories),
+  });
   assert.equal(result.index.plans.length, 211);
   assert.equal(result.index.courses.length, 2618);
   const bytes = Buffer.byteLength(JSON.stringify({ plans: result.detailPlans, courses: Object.fromEntries(result.details) }));
@@ -581,45 +591,45 @@ test("无官方名称的完整代码仍可检索且绑定唯一仓库", () => {
 
 test("方案客户端拒绝错误身份与错误HTTP响应并传递取消信号", async () => {
   const originalFetch = globalThis.fetch;
+  const mockFetch = (implementation: (...args: Parameters<typeof fetch>) => Promise<Response>) => {
+    globalThis.fetch = Object.assign(implementation, { preconnect: originalFetch.preconnect });
+  };
   const controller = new AbortController();
   const url = `/course-plans/${"a".repeat(64)}.json`;
   try {
-    globalThis.fetch = (async (_url, options) => {
+    mockFetch(async (_url, options) => {
       assert.equal(options?.signal, controller.signal);
       return new Response(
         JSON.stringify({
           plans: { other: { planId: "other", occurrences: [] } },
         }),
       );
-    }) as typeof fetch;
+    });
     await assert.rejects(
       loadCoursePlan("selected", url, controller.signal),
       /不一致/,
     );
-    globalThis.fetch = (async () =>
-      new Response("missing", { status: 404 })) as typeof fetch;
+    mockFetch(async () => new Response("missing", { status: 404 }));
     await assert.rejects(loadCoursePlan("selected", url), /404/);
-    globalThis.fetch = (async () =>
-      new Response(
-        JSON.stringify({
-          plans: {
-            selected: {
-              planId: "selected",
-              occurrences: [{ planId: "other" }],
-            },
+    mockFetch(async () => new Response(
+      JSON.stringify({
+        plans: {
+          selected: {
+            planId: "selected",
+            occurrences: [{ planId: "other" }],
           },
-        }),
-      )) as typeof fetch;
+        },
+      }),
+    ));
     await assert.rejects(loadCoursePlan("selected", url), /不一致/);
-    globalThis.fetch = (async () =>
-      new Response(
-        JSON.stringify({
-          plans: {
-            selected: { planId: "selected", occurrences: [] },
-            other: { planId: "other", occurrences: [{ planId: "other" }] },
-          },
-        }),
-      )) as typeof fetch;
+    mockFetch(async () => new Response(
+      JSON.stringify({
+        plans: {
+          selected: { planId: "selected", occurrences: [] },
+          other: { planId: "other", occurrences: [] },
+        },
+      }),
+    ));
     assert.deepEqual(await loadCoursePlan("selected", url), {
       planId: "selected",
       occurrences: [],

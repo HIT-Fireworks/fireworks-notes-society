@@ -68,7 +68,7 @@ const { page } = useData();
 <p>完整课程内容</p>
 `,
     );
-    await build(fixture, { mpa: true });
+    await build(fixture);
     for (const code of ["ALPHA", "BETA"]) {
       const html = await readFile(
         path.join(fixture, ".vitepress/dist/courses", code + ".html"),

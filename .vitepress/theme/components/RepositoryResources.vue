@@ -11,7 +11,8 @@ import InputIcon from "primevue/inputicon";
 import InputText from "primevue/inputtext";
 import Tag from "primevue/tag";
 import type { CourseDetailFile } from "../course-catalog";
-import { probeRepositoryCdn, repositoryCdnUrl, repositoryRawUrl, type RepositoryCdn, type RepositoryCdnCacheStatus } from "../repository-resource-links";
+import { checkCampusDownload, observeCampusNetwork } from "../campus-download-check";
+import { probeRepositoryCdn, repositoryCdnUrl, type RepositoryCdn, type RepositoryCdnCacheStatus } from "../repository-resource-links";
 import { refreshResourceRepository, type CachedResourceSnapshot } from "../resource-tree-refresh";
 
 type ResourceFile = CourseDetailFile & { repoName?: string };
@@ -24,6 +25,7 @@ const toast = useToast();
 const query = ref("");
 const selectedFile = ref<ResourceFile>();
 const downloadDialogVisible = ref(false);
+const downloadState = ref<"checking" | "blocked" | "ready" | "stale">("checking");
 const cacheStatus = ref<Record<RepositoryCdn, RepositoryCdnCacheStatus>>({ edgeone: "unavailable", esa: "unavailable" });
 const cdnSources: Array<{ id: RepositoryCdn; name: string; description: string }> = [
   { id: "edgeone", name: "EdgeOne CDN", description: "EdgeOne 边缘缓存线路。" },
@@ -81,19 +83,67 @@ async function refreshRepositorySnapshot(): Promise<void> {
   if (changed) toast.add({ severity: "success", summary: "资料已更新", detail: "已加载资料仓库的最新目录。", life: 3500 });
   if (stale) toast.add({ severity: "warn", summary: "资料版本检查失败", detail: "部分资料仍显示构建版本目录。", life: 4500 });
 }
-onMounted(() => { void refreshRepositorySnapshot(); });
+let activeRequest: AbortController | undefined;
+let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+let approvedUntil = 0;
+let stopObservingNetwork: (() => void) | undefined;
 
-const downloadOptions = computed(() => {
-  const file = selectedFile.value;
-  if (!file) return [];
-  return [...cdnSources.map((source) => ({ ...source, href: repositoryCdnUrl(file, source.id), status: cacheStatus.value[source.id], icon: source.id === "edgeone" ? "pi pi-bolt" : "pi pi-cloud" })), { name: "直连代理", description: "不经过站内边缘层的备用线路。", icon: "pi pi-external-link", href: repositoryRawUrl(file), status: "unavailable" as RepositoryCdnCacheStatus }];
+function discardApproval() {
+  activeRequest?.abort();
+  activeRequest = undefined;
+  clearTimeout(expiryTimer);
+  approvedUntil = 0;
+  downloadState.value = "stale";
+}
+
+onMounted(() => {
+  stopObservingNetwork = observeCampusNetwork(discardApproval);
+  void refreshRepositorySnapshot();
 });
+watch(downloadDialogVisible, (visible) => { if (!visible) discardApproval(); }, { flush: "sync" });
+onBeforeUnmount(() => { stopObservingNetwork?.(); discardApproval(); });
+
 function cacheTag(status: RepositoryCdnCacheStatus) { if (status === "hit") return { label: "缓存命中", severity: "success" as const }; if (status === "checking") return { label: "检测中", severity: "warn" as const }; if (status === "miss") return { label: "未命中", severity: "secondary" as const }; return { label: "探测失败", severity: "danger" as const }; }
-let activeProbe: AbortController | undefined;
-function cancelProbe() { activeProbe?.abort(); activeProbe = undefined; }
-watch(downloadDialogVisible, (visible) => { if (!visible) cancelProbe(); });
-onBeforeUnmount(cancelProbe);
-function openDownload(file: ResourceFile) { cancelProbe(); selectedFile.value = file; downloadDialogVisible.value = true; cacheStatus.value = { edgeone: "checking", esa: "checking" }; const request = new AbortController(); activeProbe = request; const timeout = setTimeout(() => request.abort(), 8000); void Promise.all(cdnSources.map(async (source) => { const status = await probeRepositoryCdn(file, source.id, request.signal); if (activeProbe === request && downloadDialogVisible.value) cacheStatus.value[source.id] = status; })).finally(() => clearTimeout(timeout)); }
+
+async function openDownload(file: ResourceFile) {
+  discardApproval();
+  selectedFile.value = file;
+  downloadState.value = "checking";
+  downloadDialogVisible.value = true;
+  const request = new AbortController();
+  activeRequest = request;
+  const validUntil = await checkCampusDownload(request.signal).catch(() => 0);
+  if (activeRequest !== request) return;
+  const remaining = validUntil - Date.now();
+  if (!(remaining > 0)) {
+    downloadState.value = "blocked";
+    return;
+  }
+  approvedUntil = validUntil;
+  expiryTimer = setTimeout(discardApproval, remaining);
+  cacheStatus.value = { edgeone: "checking", esa: "checking" };
+  downloadState.value = "ready";
+  const timeout = setTimeout(() => request.abort(), 8000);
+  try {
+    await Promise.all(cdnSources.map(async ({ id }) => {
+      const status = await probeRepositoryCdn(file, id, request.signal);
+      if (activeRequest === request) cacheStatus.value[id] = status;
+    }));
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function retryDownload() {
+  if (selectedFile.value) void openDownload(selectedFile.value);
+}
+
+function guardLink(event: MouseEvent) {
+  // Background tabs may resume before their expiry timer has run.
+  if (downloadState.value === "ready" && Date.now() < approvedUntil) return;
+  event.preventDefault();
+  retryDownload();
+}
 function readableBytes(bytes: number) { if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`; if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(2)} MB`; if (bytes >= 1024) return `${(bytes / 1024).toFixed(2)} KB`; return `${bytes} B`; }
 </script>
 
@@ -112,8 +162,18 @@ function readableBytes(bytes: number) { if (bytes >= 1024 ** 3) return `${(bytes
       <Column header="下载"><template #body="{ node }"><Button v-if="!node.children" icon="pi pi-download" text rounded aria-label="下载资料" @click="openDownload(node.data.file)" /></template></Column>
     </TreeTable>
     <p v-else class="materials-empty">当前资料仓库没有可展示的资料。</p>
-    <Dialog v-model:visible="downloadDialogVisible" modal header="选择下载线路" :style="{ width: 'min(560px, calc(100vw - 32px))' }">
-      <div class="download-options"><a v-for="option in downloadOptions" :key="option.name" :href="option.href" target="_blank" rel="noopener noreferrer" class="download-option"><span><strong>{{ option.name }}</strong><small>{{ option.description }}</small></span><Tag :value="cacheTag(option.status).label" :severity="cacheTag(option.status).severity" /></a></div>
+    <Dialog v-model:visible="downloadDialogVisible" modal header="下载资料" :style="{ width: 'min(560px, calc(100vw - 32px))' }">
+      <p v-if="downloadState === 'checking'" role="status">正在检查当前连接是否可访问校园网资源…</p>
+      <div v-else-if="downloadState === 'ready' && selectedFile" class="download-options">
+        <a v-for="source in cdnSources" :key="source.id" :href="repositoryCdnUrl(selectedFile, source.id)" target="_blank" rel="noopener noreferrer" class="download-option" @click="guardLink" @auxclick="guardLink" @contextmenu="guardLink">
+          <span><strong>{{ source.name }}</strong><small>{{ source.description }}</small></span>
+          <Tag :value="cacheTag(cacheStatus[source.id]).label" :severity="cacheTag(cacheStatus[source.id]).severity" />
+        </a>
+      </div>
+      <div v-else>
+        <p role="status">{{ downloadState === "blocked" ? "未能确认当前连接可访问校园网资源，请连接校园网或能访问校内资源的校园 VPN 后重试。" : "连接已更改或校验已过期，请重新检查。" }}</p>
+        <Button label="重试" @click="retryDownload" />
+      </div>
     </Dialog>
   </div>
 </template>

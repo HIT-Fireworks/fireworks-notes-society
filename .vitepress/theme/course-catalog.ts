@@ -179,7 +179,7 @@ export function selectDiverseCourseNames(names: Iterable<string>, limit = 4): st
     return { name, length: chars.length, grams, nearest: 1, selected: false };
   }).sort((left, right) => left.length - right.length || left.name.localeCompare(right.name, "zh-CN"));
   const preview: string[] = [];
-  let next = candidates[0];
+  let next: (typeof candidates)[number] | undefined = candidates[0];
   while (next && preview.length < limit) {
     next.selected = true;
     preview.push(next.name);
@@ -392,7 +392,7 @@ export function getCourseDetails(): Map<string, CourseDetailData> {
 
 export function getCourseDetailCatalog(): CourseDetailCatalog {
   getCourseCatalogIndex();
-  if (detailCatalogCache?.plans !== detailPlanCache) {
+  if (!detailCatalogCache || detailCatalogCache.plans !== detailPlanCache) {
     detailCatalogCache = { plans: detailPlanCache!, courses: Object.fromEntries(detailCache!) };
   }
   return detailCatalogCache;

@@ -94,7 +94,7 @@ export function filesFromSnapshot(snapshot: ResourceTreeSnapshot): ResourceFile[
       size: entry.size ?? 0,
     }));
 }
-export function statsFromSnapshot(snapshot: ResourceTreeSnapshot): ResourceTreeStats {
+export function statsFromSnapshot(snapshot: ResourceTreeSnapshot) {
   const categories = new Map<string, number>();
   let bytes = 0;
   let fileCount = 0;
@@ -122,7 +122,7 @@ export function isResourceTreeSnapshot(value: unknown): value is ResourceTreeSna
   const snapshot = value as Partial<ResourceTreeSnapshot>;
   return snapshot.schemaVersion === RESOURCE_TREE_SCHEMA_VERSION &&
     typeof snapshot.repoId === "string" &&
-    /^[0-9a-f]{40}$/.test(snapshot.commit) &&
-    /^[0-9a-f]{40}$/.test(snapshot.treeSha) &&
+    typeof snapshot.commit === "string" && /^[0-9a-f]{40}$/.test(snapshot.commit) &&
+    typeof snapshot.treeSha === "string" && /^[0-9a-f]{40}$/.test(snapshot.treeSha) &&
     Array.isArray(snapshot.entries);
 }

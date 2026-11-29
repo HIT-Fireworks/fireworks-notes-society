@@ -128,21 +128,12 @@ const sectionLabel = (item: DetailArrangement) => {
           class="repository-scope"
         >
           <p class="repository-scope-heading">
-            <a
-              :href="repository.githubUrl"
-              target="_blank"
-              rel="noopener noreferrer"
-              >{{
-                course.repositories.length === 1
-                  ? "当前资料仓库"
-                  : repository.repoId
-              }}</a
-            >
-            包含
+            {{ course.repositories.length === 1 ? "当前资料仓库" : repository.repoId }}包含
             <strong>{{
               repository.courseCodeCount.toLocaleString("zh-CN")
             }}</strong>
-            个课程代码
+            个课程代码。
+            <a :href="repository.githubUrl" target="_blank" rel="noopener noreferrer">公开源码 / 参与贡献</a>
           </p>
           <p
             v-if="repository.courseNamePreview.length"

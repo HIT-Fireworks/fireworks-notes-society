@@ -13,12 +13,10 @@ export type RepositoryCdnCacheStatus =
   | "unknown"
   | "unavailable";
 
-const repositoryOwner = "HIT-Fireworks";
 const repositoryCdnOrigins: Record<RepositoryCdn, string> = {
   edgeone: "https://fireworks-eo.jwyihao.top",
   esa: "https://fireworks-esa.jwyihao.top",
 };
-const directProxyNode = "https://gh.dpik.top";
 
 function encodePath(value: string): string {
   return value
@@ -49,12 +47,6 @@ export function classifyRepositoryCdnCache(
   if (normalized[0] === "HIT") return "hit";
   if (normalized.slice(1).some((value) => value === "HIT")) return "secondary";
   return normalized.some((value) => value && /^(MISS|BYPASS|EXPIRED|DYNAMIC|REVALIDATED)$/.test(value)) ? "miss" : "unknown";
-}
-
-export function repositoryRawUrl(file: RepositoryResourceLink): string {
-  const revision = file.commit || "main";
-  const rawUrl = `https://raw.githubusercontent.com/${repositoryOwner}/${encodeURIComponent(file.repoId)}/${encodeURIComponent(revision)}/${encodePath(file.path)}`;
-  return `${directProxyNode}/${rawUrl}`;
 }
 
 export async function probeRepositoryCdn(
