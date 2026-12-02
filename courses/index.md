@@ -6,7 +6,7 @@ pageClass: course-catalog-page
 head:
   - - link
     - rel: stylesheet
-      href: /assets/style.css?v=13
+      href: /assets/style.css?v=14
   - - script
     - type: module
       src: /assets/course-explorer.js?v=14
