@@ -6,6 +6,7 @@ on:
       - 'edge-functions/**'
       - 'scripts/**'
       - 'tests/**'
+      - 'config/course-attributes.v1.json'
       - 'config/course-groups.v1.json'
       - 'config/repository-*.v4.json'
       - 'data/repository-manifest.no-collection.v4.json'

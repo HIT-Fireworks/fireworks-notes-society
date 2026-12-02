@@ -57,6 +57,24 @@ const descriptorByCode = new Map(
   manifest.course_descriptors.map((item) => [item.course_code, item]),
 );
 
+test("真实光学课程按完整代码标注培养用途，目录与详情不改教务名称", () => {
+  const examples = [
+    ["22PH22006F", "光学", ["仅辅修"]],
+    ["22PH22010", "光学", undefined],
+    ["13SD11200800", "光学(双语)", ["普通与双学位/辅修共用", "必修"]],
+  ] as const;
+  const detailCatalog = getCourseDetailCatalog();
+  for (const [code, name, labels] of examples) {
+    const summary = coursesByCode.get(code)!;
+    const page = getCourseDetailPage(code, detailCatalog);
+    assert.equal(summary.name, name);
+    assert.equal(page.course.name, name);
+    assert.deepEqual(summary.attributeLabels, labels);
+    assert.deepEqual(page.course.attributeLabels, labels);
+    for (const label of labels ?? []) assert.ok(!summary.aliases.includes(label));
+  }
+});
+
 test("课程名称与检索别名只来自同一课程代码，不继承合仓别名", () => {
   for (const course of catalog.courses) {
     const descriptor = descriptorByCode.get(course.code);

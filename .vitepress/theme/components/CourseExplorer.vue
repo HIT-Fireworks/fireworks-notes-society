@@ -14,6 +14,7 @@ import type {
 
 import type { CourseCatalogDirectory } from "../course-catalog-delivery";
 import { loadCoursePlan } from "../course-catalog-client";
+import CourseNameLine from "./CourseNameLine.vue";
 
 const { catalog } = defineProps<{ catalog: CourseCatalogDirectory }>();
 
@@ -511,7 +512,7 @@ const searchTermOptions = computed(() =>
                   ><i class="pi pi-book"
                 /></span>
                 <div>
-                  <h2>{{ course.name }}</h2>
+                  <CourseNameLine :labels="course.attributeLabels"><h2>{{ course.name }}</h2></CourseNameLine>
                   <span class="course-code">{{ course.code }}</span>
                 </div>
               </div>
@@ -743,7 +744,7 @@ const searchTermOptions = computed(() =>
                           ><i class="pi pi-book"
                         /></span>
                         <div>
-                          <h4>{{ item.course.name }}</h4>
+                          <CourseNameLine :labels="item.course.attributeLabels"><h4>{{ item.course.name }}</h4></CourseNameLine>
                           <span class="course-code">{{
                             item.course.code
                           }}</span>
@@ -1125,9 +1126,13 @@ label > span {
   font-family: var(--vp-font-family-mono);
   font-size: 12px;
 }
+.course-card-heading .course-code {
+  display: block;
+  margin-top: 5px;
+}
 .course-card h2,
 .course-card h4 {
-  margin: 0 0 5px;
+  margin: 0;
   padding: 0;
   border: 0;
   color: var(--vp-c-text-1);

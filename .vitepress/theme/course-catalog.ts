@@ -1,5 +1,6 @@
 import path from "node:path";
 import { readManifestJson } from "./manifest-store";
+import { configuredCourseAttributes, courseAttributeLabels } from "./course-attributes";
 import { filesFromSnapshot, statsFromSnapshot, type ResourceFile } from "./resource-tree";
 import { getResourceTreeSnapshots, resourceTreeSourceFiles } from "./resource-tree-store";
 
@@ -23,6 +24,7 @@ export interface CourseCatalogCourse {
   code: string;
   name: string;
   aliases: string[];
+  attributeLabels?: readonly string[];
   offeringColleges: string[];
   schools: string[];
   terms: string[];
@@ -125,6 +127,7 @@ export interface CourseCatalogManifestData {
 }
 
 let sourceCache: WeakRef<CourseCatalogManifestData> | undefined;
+let attributeSource: unknown;
 let indexCache: CourseCatalogIndex | undefined;
 let detailCache: Map<string, CourseDetailData> | undefined;
 let detailPlanCache: CourseDetailPlan[] | undefined;
@@ -132,10 +135,13 @@ let detailCatalogCache: CourseDetailCatalog | undefined;
 
 const root = path.resolve(import.meta.dirname, "../..");
 const manifestPath = path.join(root, "data/repository-manifest.no-collection.v4.json");
+const attributesPath = path.join(root, "config/course-attributes.v1.json");
 
 function source(): CourseCatalogManifestData {
   const manifest = readManifestJson<CourseCatalogManifestData>(manifestPath);
-  if (sourceCache?.deref() !== manifest) {
+  const attributeConfig = readManifestJson<unknown>(attributesPath);
+  if (sourceCache?.deref() !== manifest || attributeSource !== attributeConfig) {
+    attributeSource = attributeConfig;
     sourceCache = new WeakRef(manifest);
     indexCache = undefined;
     detailCache = undefined;
@@ -213,11 +219,12 @@ export function sortTerms(values: Iterable<string>): string[] {
   return unique(values).sort((left, right) => semesterOrder(left) - semesterOrder(right) || left.localeCompare(right, "zh-CN"));
 }
 
-export function buildCourseCatalog(manifest: CourseCatalogManifestData): {
+export function buildCourseCatalog(manifest: CourseCatalogManifestData, attributeConfig?: unknown): {
   index: CourseCatalogIndex;
   details: Map<string, CourseDetailData>;
   detailPlans: CourseDetailPlan[];
 } {
+  const attributesByCode = configuredCourseAttributes(attributeConfig);
   const snapshots = getResourceTreeSnapshots();
   const plansById = new Map<string, CourseCatalogPlan>();
   for (const raw of manifest.curriculum_plans) {
@@ -335,8 +342,10 @@ export function buildCourseCatalog(manifest: CourseCatalogManifestData): {
       return occurrence && planIndex !== undefined ? { planIndex, occurrenceId: occurrence.id, term: occurrence.term, sourceSection: occurrence.sourceSection, moduleId: occurrence.moduleId, directionKey: occurrence.directionKey } : undefined;
     }).filter((item): item is NonNullable<typeof item> => Boolean(item)).sort((a, b) => a.planIndex - b.planIndex || semesterOrder(a.term) - semesterOrder(b.term) || a.occurrenceId.localeCompare(b.occurrenceId));
     const identity = identities.get(code) ?? { name: code, aliases: [] };
+    const attributeLabels = courseAttributeLabels(majors, detailPlans, attributesByCode.get(code));
     const summary: CourseCatalogCourse = {
       code, name: identity.name, aliases: identity.aliases,
+      ...(attributeLabels && { attributeLabels }),
       offeringColleges: unique(records.map((record) => text(record.offering_college))),
       schools: unique(majors.map((item) => detailPlans[item.planIndex]?.school ?? "")),
       terms: sortTerms(majors.map((item) => item.term)),
@@ -370,14 +379,10 @@ export function buildCourseCatalog(manifest: CourseCatalogManifestData): {
   };
 }
 
-function aggregate(): { index: CourseCatalogIndex; details: Map<string, CourseDetailData>; detailPlans: CourseDetailPlan[] } {
-  return buildCourseCatalog(source());
-}
-
 export function getCourseCatalogIndex(): CourseCatalogIndex {
-  source();
+  const manifest = source();
   if (!indexCache) {
-    const result = aggregate();
+    const result = buildCourseCatalog(manifest, attributeSource);
     indexCache = result.index;
     detailCache = result.details;
     detailPlanCache = result.detailPlans;
@@ -417,7 +422,7 @@ export function getCourseDetailPage(code: string, catalog: CourseDetailCatalog =
   return { course: { ...course, majors }, plans };
 }
 
-export function courseCatalogSourceFiles(): string[] { return [manifestPath, ...resourceTreeSourceFiles()]; }
+export function courseCatalogSourceFiles(): string[] { return [manifestPath, attributesPath, ...resourceTreeSourceFiles()]; }
 export function courseCatalogWatchFiles(sourceFiles = courseCatalogSourceFiles()): string[] {
   return sourceFiles.map((file) => file.replaceAll("\\", "/"));
 }

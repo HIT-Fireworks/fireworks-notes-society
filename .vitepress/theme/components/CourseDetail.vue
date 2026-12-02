@@ -12,6 +12,7 @@ export function serializeResourceFiles(files: CourseDetailFile[]): string {
 
 <script setup lang="ts">
 import type { CourseDetailData, CourseDetailPlan } from "../course-catalog";
+import CourseNameLine from "./CourseNameLine.vue";
 import RepositoryResources from "./RepositoryResources.vue";
 
 const { course, plans } = defineProps<{ course: CourseDetailData; plans: CourseDetailPlan[] }>();
@@ -77,7 +78,7 @@ const sectionLabel = (item: DetailArrangement) => {
     </nav>
 
     <header class="course-heading">
-      <h1>{{ course.name }}</h1>
+      <CourseNameLine :labels="course.attributeLabels"><h1>{{ course.name }}</h1></CourseNameLine>
       <p v-if="course.name === course.code">教务未提供名称</p>
     </header>
 
