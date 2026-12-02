@@ -3,6 +3,7 @@ import { nextTick } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import CourseDetail from "../../.vitepress/theme/components/CourseDetail.vue";
 import CourseExplorer from "../../.vitepress/theme/components/CourseExplorer.vue";
+import CourseNameLine from "../../.vitepress/theme/components/CourseNameLine.vue";
 import { buildCourseCatalog, getCourseDetailPage } from "../../.vitepress/theme/course-catalog";
 import { buildCourseCatalogDelivery } from "../../.vitepress/theme/course-catalog-delivery";
 import { installPrimeVue } from "../../.vitepress/theme/primevue";
@@ -28,6 +29,22 @@ const explorer = () => mount(CourseExplorer, { props: { catalog: delivery.direct
 afterEach(() => vi.restoreAllMocks());
 
 describe("课程属性与教务课名分开呈现", () => {
+  it("旧目录里的长文案不渲染也不截断，说明只在标题提示里", async () => {
+    const line = mount(CourseNameLine, {
+      props: { labels: ["普通与双学位/辅修共用", "共用", "必修", "共用"] },
+      slots: { default: "<h1>光学(双语)</h1>" },
+    });
+    try {
+      expect(line.findAll(".course-attribute").map((b) => b.text())).toEqual(["共用", "必修"]);
+      expect(line.get(".course-attribute").attributes("title")).toContain("合设栏目");
+      expect(line.text()).not.toContain("合设栏目");
+      expect(line.text()).not.toContain("普通与双学位/辅修共用");
+      await line.setProps({ labels: ["主/辅", "一段很长的配置说明", "…"] });
+      expect(line.find(".course-name-line").exists()).toBe(false);
+      expect(line.text()).toBe("光学(双语)");
+    } finally { line.unmount(); }
+  });
+
   it("同名不同码仍独立可搜索，属性不成为搜索词，空标签不留容器", async () => {
     const page = explorer();
     try {

@@ -61,7 +61,7 @@ test("真实光学课程按完整代码标注培养用途，目录与详情不�
   const examples = [
     ["22PH22006F", "光学", ["仅辅修"]],
     ["22PH22010", "光学", undefined],
-    ["13SD11200800", "光学(双语)", ["普通与双学位/辅修共用", "必修"]],
+    ["13SD11200800", "光学(双语)", ["共用", "必修"]],
   ] as const;
   const detailCatalog = getCourseDetailCatalog();
   for (const [code, name, labels] of examples) {
@@ -72,6 +72,16 @@ test("真实光学课程按完整代码标注培养用途，目录与详情不�
     assert.deepEqual(summary.attributeLabels, labels);
     assert.deepEqual(page.course.attributeLabels, labels);
     for (const label of labels ?? []) assert.ok(!summary.aliases.includes(label));
+  }
+});
+
+test("目录发布的所有可见徽章都是不重复的两至四字短名", () => {
+  for (const course of catalog.courses) {
+    const labels = course.attributeLabels;
+    if (!labels) continue;
+    assert.ok(labels.length > 0, course.code);
+    assert.equal(new Set(labels).size, labels.length, course.code);
+    for (const label of labels) assert.match(label, /^\p{Unified_Ideograph}{2,4}$/u, course.code);
   }
 });
 

@@ -9,7 +9,7 @@ head:
       href: /assets/style.css?v=13
   - - script
     - type: module
-      src: /assets/course-explorer.js?v=13
+      src: /assets/course-explorer.js?v=14
 ---
 
 <script setup lang="ts">
