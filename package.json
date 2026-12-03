@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "docs:dev": "bun --bun vitepress dev",
-    "docs:build": "node node_modules/vitepress/bin/vitepress.js build --mpa && node node_modules/vite/bin/vite.js build --config vite.course-explorer.config.mts",
+    "docs:build": "node scripts/with-build-progress.mjs ssg node_modules/vitepress/bin/vitepress.js build --mpa && node scripts/with-build-progress.mjs clients node_modules/vite/bin/vite.js build --config vite.course-explorer.config.mts",
     "docs:preview": "node node_modules/vitepress/bin/vitepress.js preview",
     "test": "bun test ./scripts && vitest run && python3 -m unittest discover -s tests",
     "typecheck": "vue-tsc --noEmit",
