@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from html.parser import HTMLParser
 import importlib.util
 import json
 import os
@@ -100,12 +101,40 @@ def resolve_pages(scopes: dict, repositories: dict, routes: dict) -> dict:
     return pages
 
 
+class ResourcePageCalls(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.calls = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "repositoryresourcepage":
+            self.calls.append(attrs)
+
+
+def validate_page_sources(root: Path, pages: dict) -> None:
+    for name, page in pages.items():
+        source = root / name
+        require(source.is_file(), f"页面范围对应的源页面不存在：{name}")
+        parser = ResourcePageCalls()
+        parser.feed(source.read_text(encoding="utf-8"))
+        parser.close()
+        require(parser.calls, f"源页面缺少 RepositoryResourcePage 资料组件：{name}")
+        for attrs in parser.calls:
+            paths = [value for key, value in attrs if key == "path"]
+            bound_path = any(key.split(".", 1)[0] in {":path", "v-bind:path", "v-bind"} for key, _ in attrs)
+            require(paths == [page["path"]] and not bound_path,
+                    f"页面资料组件 path 与范围不一致：{name} → {page['path']}")
+
+
 def sync(root: Path, registry_root: Path) -> dict:
     scopes = read_config(root / SCOPES)["pages"]
     previous = read_config(root / PAGE_MAP)["pages"]
-    require(set(previous) <= set(scopes), "固定范围缺少现有手写页面，拒绝删除页面范围")
     for name, page in previous.items():
-        require(page["path"] == scopes[name]["path"], f"手写页面路径被更改：{name}")
+        _validator.safe_path(name)
+        if name not in scopes:
+            require(not (root / name).exists(), f"固定范围缺少现有手写页面：{name}")
+        else:
+            require(page["path"] == scopes[name]["path"], f"手写页面路径被更改：{name}")
 
     # Old IDs are only used for input validation and the change report. Never
     # inherit all members of an intermediate repository into a page's scope.
@@ -116,6 +145,7 @@ def sync(root: Path, registry_root: Path) -> dict:
     require(not unknown, f"原页面引用未知资料仓库：{sorted(unknown)}")
     routes = repository_routes(registry_root, repositories)
     pages = resolve_pages(scopes, repositories, routes)
+    validate_page_sources(root, pages)
     document = {"schemaVersion": 1, "description": DESCRIPTION, "pages": pages}
     content = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     output = root / PAGE_MAP
@@ -129,7 +159,7 @@ def sync(root: Path, registry_root: Path) -> dict:
             temporary_path.unlink(missing_ok=True)
     return {
         "pages": len(pages),
-        "changedPages": sum(previous.get(name) != page for name, page in pages.items()),
+        "changedPages": sum(previous.get(name) != pages.get(name) for name in previous.keys() | pages.keys()),
         "retiredReferencesRemoved": len(previous_ids - repositories.keys()),
         "managedMaterialRepositories": len(repositories),
     }

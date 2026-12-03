@@ -34,13 +34,14 @@ def shard(root, value):
     }
 
 
-def snapshot(root, generation, swapped=False):
-    bindings = {"C001": "COURSE-B" if swapped else "COURSE-A",
-                "C002": "COURSE-A" if swapped else "COURSE-B"}
+def snapshot(root, generation, swapped=False, bindings=None):
+    if bindings is None:
+        bindings = {"C001": "COURSE-B" if swapped else "COURSE-A",
+                    "C002": "COURSE-A" if swapped else "COURSE-B"}
     repositories = {
-        repo: {"repo_id": repo, "repo_type": "course", "physical_repository_id": f"physical-{repo}",
+        repo: {"repo_id": repo, "repo_type": "course", "status": "current", "physical_repository_id": f"physical-{repo}",
                "course_codes": [code for code, owner in bindings.items() if owner == repo]}
-        for repo in ("COURSE-A", "COURSE-B")
+        for repo in sorted(set(bindings.values()))
     }
     descriptors, records, routes = [], [], []
     for code, repo in bindings.items():
@@ -69,9 +70,9 @@ def snapshot(root, generation, swapped=False):
             "pending_course_code": [],
         }),
         "policy": {"resource_layout": {"categories": ["笔记"], "allow_new_root_categories": False}},
-        "summary": {"repository_count": 2, "course_descriptor_count": 2,
-                    "curriculum_record_count": 2, "curriculum_metadata_plan_count": 1,
-                    "curriculum_metadata_record_count": 2},
+        "summary": {"repository_count": len(repositories), "course_descriptor_count": len(bindings),
+                    "curriculum_record_count": len(records), "curriculum_metadata_plan_count": 1,
+                    "curriculum_metadata_record_count": len(records)},
     }
     topology = {"schema_version": 4, "generation": generation, "repositories": shard(root, repositories)}
     routing = {"schema_version": 4, "generation": generation, "repository_routes": shard(root, routes)}
@@ -101,6 +102,23 @@ class SiteRegistrySyncTest(unittest.TestCase):
         # Unreferenced content is deliberately not part of the imported snapshot.
         self.unused = shard(self.registry, {"not_a_site_input": True})["parts"][0]["sha256"]
         self.commit_sha = self.commit()
+        self.scopes = {
+            "学院/index.md": {"path": "/学院", "kind": "repository-routes", "routeKeys": {"curriculum-course": ["C001", "C002"]}},
+            "学院/甲/index.md": {"path": "/学院/甲", "kind": "repository-routes", "routeKeys": {"curriculum-course": ["C001"]}},
+            "lessons/index.md": {"path": "/lessons", "kind": "all-managed-material"},
+        }
+        (self.site / sync.PAGE_SCOPES[1]).write_bytes(encode({"schemaVersion": 1, "pages": self.scopes}))
+        (self.site / sync.PAGE_SCOPES[0]).write_bytes(encode({"schemaVersion": 1, "pages": {
+            "学院/index.md": {"path": "/学院", "repoIds": ["COURSE-A", "COURSE-B"]},
+            "学院/甲/index.md": {"path": "/学院/甲", "repoIds": ["COURSE-A"]},
+        }}))
+        for name in self.scopes:
+            page = self.site / name
+            page.parent.mkdir(parents=True, exist_ok=True)
+            page.write_text(
+                f'# Fixture page\n\n<RepositoryResourcePage path="{self.scopes[name]["path"]}" />\n',
+                encoding="utf-8",
+            )
 
     def git(self, *args):
         return subprocess.run(
@@ -238,6 +256,37 @@ class SiteRegistrySyncTest(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 sync.sync_snapshot(self.site, self.registry, self.commit_sha)
         self.assertEqual(self.site_files(), before)
+
+    def test_real_page_sync_tracks_course_moves_repository_removal_and_splits(self):
+        sync.sync_snapshot(self.site, self.registry, self.commit_sha)
+        pages = json.loads((self.site / sync.PAGE_SCOPES[0]).read_bytes())["pages"]
+        self.assertEqual(pages["学院/甲/index.md"]["repoIds"], ["COURSE-B"])
+
+        snapshot(self.registry, 8, bindings={"C001": "COURSE-C", "C002": "COURSE-C"})
+        merged = sync.sync_snapshot(self.site, self.registry, self.commit())
+        pages = json.loads((self.site / sync.PAGE_SCOPES[0]).read_bytes())["pages"]
+        self.assertEqual(pages["学院/index.md"]["repoIds"], ["COURSE-C"])
+        self.assertEqual(pages["lessons/index.md"]["repoIds"], ["COURSE-C"])
+        self.assertEqual(merged["source"]["generation"], 8)
+
+        snapshot(self.registry, 9, bindings={"C001": "COURSE-D", "C002": "COURSE-E", "C003": "COURSE-F"})
+        split = sync.sync_snapshot(self.site, self.registry, self.commit())
+        pages = json.loads((self.site / sync.PAGE_SCOPES[0]).read_bytes())["pages"]
+        self.assertEqual(pages["学院/index.md"]["repoIds"], ["COURSE-D", "COURSE-E"])
+        self.assertEqual(pages["学院/甲/index.md"]["repoIds"], ["COURSE-D"])
+        self.assertEqual(pages["lessons/index.md"]["repoIds"], ["COURSE-D", "COURSE-E", "COURSE-F"])
+        self.assertTrue(sync.validation.validate(self.site)["valid"])
+        self.assertEqual(split["source"]["generation"], 9)
+
+    def test_scope_only_edit_is_reported_with_unchanged_registry_commit(self):
+        sync.sync_snapshot(self.site, self.registry, self.commit_sha)
+        self.scopes["学院/甲/index.md"]["routeKeys"]["curriculum-course"] = ["C002"]
+        (self.site / sync.PAGE_SCOPES[1]).write_bytes(encode({"schemaVersion": 1, "pages": self.scopes}))
+        result = sync.sync_snapshot(self.site, self.registry, self.commit_sha)
+        self.assertEqual(result["changedPaths"], [sync.PAGE_SCOPES[0]])
+        self.assertEqual(result["source"]["commit"], self.commit_sha)
+        pages = json.loads((self.site / sync.PAGE_SCOPES[0]).read_bytes())["pages"]
+        self.assertEqual(pages["学院/甲/index.md"]["repoIds"], ["COURSE-A"])
 
 
 if __name__ == "__main__":

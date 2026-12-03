@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readManifestJson } from "../.vitepress/theme/manifest-store.ts";
 import { basename } from "node:path";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
 import {
   readFileSync,
   mkdtempSync,
@@ -42,7 +43,7 @@ const coursesByCode = new Map(
 type CurriculumRecord = Record<string, unknown> & { course_code?: string; course_name?: string; source_plan: string };
 const manifest = readManifestJson<{
   curriculum_records: CurriculumRecord[];
-  curriculum_plans: { plan_id: string }[];
+  curriculum_plans: { plan_id: string; major_name: string }[];
   course_descriptors: { course_code: string; course_name?: string }[];
   repositories: { course_codes?: string[] }[];
 }>(courseCatalogSourceFiles()[0]);
@@ -73,6 +74,67 @@ test("真实光学课程按完整代码标注培养用途，目录与详情不�
     assert.deepEqual(page.course.attributeLabels, labels);
     for (const label of labels ?? []) assert.ok(!summary.aliases.includes(label));
   }
+});
+
+test("真实中外合作课程按全部归属方案判定，普通涉外专业和共用课不继承标签", () => {
+  const cooperativeNames = new Set([
+    "大数据管理与应用（中外合作）", "电气工程及其自动化(中外合作)", "工业设计（合作办学）",
+    "化学（中外合作）", "环境生态工程（鲍曼合作办学）", "建筑学（合作办学）",
+    "生物技术（中外合作）", "数学与应用数学（中外合作）", "数字媒体艺术（合作办学）",
+    "应用物理学（中外合作）", "智慧建筑与建造（中外合作）",
+  ]);
+  const planNames = new Map(manifest.curriculum_plans.map((plan) => [plan.plan_id, plan.major_name]));
+  const groups = { exclusive: 0, mixed: 0, internationalTrade: 0 };
+  for (const course of catalog.courses) {
+    const records = recordsByCode.get(course.code) ?? [];
+    const names = records.map((record) => planNames.get(record.source_plan)!);
+    const expected = names.length > 0 && names.every((name) => cooperativeNames.has(name));
+    assert.equal(course.attributeLabels?.includes("中外合作") ?? false, expected, course.code);
+    assert.deepEqual(details.get(course.code)!.attributeLabels, course.attributeLabels, course.code);
+    if (expected) groups.exclusive++;
+    else if (names.some((name) => cooperativeNames.has(name))) groups.mixed++;
+    if (names.includes("国际经济与贸易")) {
+      groups.internationalTrade++;
+      assert.ok(!course.attributeLabels?.includes("中外合作"), course.code);
+    }
+  }
+  assert.ok(groups.exclusive > 0 && groups.mixed > 0 && groups.internationalTrade > 0);
+  assert.deepEqual(coursesByCode.get("22CC22010C")!.attributeLabels, ["中外合作"]);
+  assert.equal(coursesByCode.get("22CC22010C")!.repoId, "COURSES-G172-85B47C60DD");
+  assert.equal(coursesByCode.get("08N1451011")!.repoId, "22CC15003");
+  assert.ok(!coursesByCode.get("08N1451011")!.attributeLabels?.includes("中外合作"));
+});
+
+test("加载真实 Git Tree 后合作课仍为空仓，普通化学课保持五个真实文件", () => {
+  // Isolate the snapshot directory from catalog tests that do not load resource trees.
+  const codes = new Set(["22CC22010C", "08N1451011"]);
+  const records = manifest.curriculum_records.filter((record) => codes.has(record.course_code ?? ""));
+  const planIds = new Set(records.map((record) => record.source_plan));
+  const result = spawnSync(process.execPath, ["--eval", `
+    import { readFileSync } from "node:fs";
+    import { buildCourseCatalog } from "./.vitepress/theme/course-catalog.ts";
+    const model = buildCourseCatalog(JSON.parse(readFileSync(0, "utf8")));
+    const courses = new Map(model.index.courses.map((course) => [course.code, course]));
+    console.log(JSON.stringify(["22CC22010C", "08N1451011"].map((code) => {
+      const course = courses.get(code);
+      return { code, repoId: course.repoId, fileCount: course.fileCount, labels: course.attributeLabels ?? [] };
+    })));
+  `], {
+    cwd: join(import.meta.dirname, ".."),
+    env: { ...process.env, FIREWORKS_RESOURCE_TREE_DIR: join(import.meta.dirname, "../data/resource-tree-cache") },
+    encoding: "utf8",
+    input: JSON.stringify({
+      curriculum_plans: manifest.curriculum_plans.filter((plan) => planIds.has(plan.plan_id)),
+      curriculum_records: records,
+      course_descriptors: manifest.course_descriptors.filter((descriptor) => codes.has(descriptor.course_code)),
+      repositories: manifest.repositories.filter((repository) => repository.course_codes?.some((code) => codes.has(code))),
+    }),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), [
+    { code: "22CC22010C", repoId: "COURSES-G172-85B47C60DD", fileCount: 0, labels: ["中外合作"] },
+    { code: "08N1451011", repoId: "22CC15003", fileCount: 5, labels: [] },
+  ]);
 });
 
 test("目录发布的所有可见徽章都是不重复的两至四字短名", () => {

@@ -86,6 +86,7 @@ interface TreeResponse {
 interface Repository {
   repo_id?: string;
   repo_type?: string;
+  status?: string;
 }
 interface Reference {
   commit: string;
@@ -167,10 +168,8 @@ const repoIds = Array.from(
   new Set(
     (manifest.repositories ?? [])
       .filter(
-        (repo) =>
-          repo.repo_type === "course" ||
-          repo.repo_type === "shared" ||
-          repo.repo_type === "competition",
+        (repo) => repo.status === "current" &&
+          (repo.repo_type === "course" || repo.repo_type === "shared" || repo.repo_type === "competition"),
       )
       .map((repo) => repo.repo_id)
       .filter((repoId): repoId is string => Boolean(repoId)),
@@ -232,11 +231,7 @@ if (!refreshMode) {
 if (path.resolve(output) === path.resolve(persistent))
   throw new Error("刷新输出不能覆盖资料树源缓存");
 await rm(output, { recursive: true, force: true });
-try {
-  await cp(persistent, output, { recursive: true, force: true });
-} catch {
-  await mkdir(output, { recursive: true });
-}
+await mkdir(output, { recursive: true });
 const snapshots: Record<string, Reference> = {};
 let index = 0;
 const queue = [...repoIds];

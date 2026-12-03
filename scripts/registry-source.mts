@@ -40,6 +40,6 @@ export function sameRegistrySource(
     left.repository === right.repository &&
     left.commit === right.commit &&
     left.generation === right.generation &&
-    REGISTRY_INPUTS.every((input) => left.inputs[input] === right.inputs[input]),
+    REGISTRY_INPUTS.every((input) => left.inputs?.[input] === right.inputs[input]),
   );
 }
