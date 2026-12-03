@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
@@ -137,6 +137,7 @@ test("站点构建只消费已提交资料树缓存", { timeout: 60000 }, async 
         ...process.env,
         FIREWORKS_RESOURCE_TREE_REFRESH: "0",
         FIREWORKS_RESOURCE_TREE_PERSISTENT_DIR: source,
+        EO_PAGES_COMMIT_SHA: "a".repeat(40),
         GITHUB_TOKEN: "must-not-be-used",
         GH_TOKEN: "must-not-be-used",
       },
@@ -144,8 +145,23 @@ test("站点构建只消费已提交资料树缓存", { timeout: 60000 }, async 
   );
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /reused \d+ repositories from committed cache/);
-  assert.equal(
-    await readFile(path.join(output, "resource-build-meta.json"), "utf8"),
-    await readFile(path.join(source, "resource-build-meta.json"), "utf8"),
-  );
+  const published = JSON.parse(await readFile(path.join(output, "resource-build-meta.json"), "utf8"));
+  const committed = JSON.parse(await readFile(path.join(source, "resource-build-meta.json"), "utf8"));
+  assert.equal(published.siteCommit, "a".repeat(40));
+  const { siteCommit, ...snapshotMeta } = published;
+  assert.deepEqual(snapshotMeta, committed);
+
+  const staleSource = path.join(output, "stale-source");
+  await mkdir(staleSource);
+  await writeFile(path.join(staleSource, "resource-build-meta.json"), JSON.stringify({
+    ...committed,
+    registry: { ...committed.registry, commit: "0".repeat(40) },
+  }));
+  const stale = spawnSync(process.execPath, [path.join(root, "scripts/build-resource-tree.mts"), path.join(output, "stale-output")], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, FIREWORKS_RESOURCE_TREE_REFRESH: "0", FIREWORKS_RESOURCE_TREE_PERSISTENT_DIR: staleSource },
+  });
+  assert.notEqual(stale.status, 0);
+  assert.match(stale.stderr, /资料树缓存与 Registry 来源不一致/);
 });

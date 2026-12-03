@@ -3,4 +3,4 @@ layout: page
 sidebar: false
 ---
 
-<RepositoryResourcePage />
+<RepositoryResourcePage path="/lessons" />

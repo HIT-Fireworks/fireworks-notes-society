@@ -1,6 +1,7 @@
 import { appendFile } from "node:fs/promises";
 import { readManifestJson } from "../.vitepress/theme/manifest-store";
 import path from "node:path";
+import { readRegistrySource, sameRegistrySource, type RegistrySource } from "./registry-source.mts";
 
 const root = path.resolve(import.meta.dir, "..");
 const owner = process.env.GITHUB_OWNER || "HIT-Fireworks";
@@ -72,7 +73,8 @@ async function acknowledge(keys: string[]): Promise<void> {
   });
   if (!response.ok) throw new Error(`resource event ack ${response.status}`);
 }
-let built: { repositories?: Record<string, { commit: string }> } = {};
+const registry = await readRegistrySource(root);
+let built: { registry?: RegistrySource; repositories?: Record<string, { commit: string }> } = {};
 try {
   const response = await fetch(
     `${siteOrigin}/resource-tree/resource-build-meta.json`,
@@ -80,6 +82,7 @@ try {
   );
   if (response.ok) built = await response.json();
 } catch {}
+const registryDirty = !sameRegistrySource(built.registry, registry);
 
 const manifest = readManifestJson<{
   repositories: Array<{ repo_id?: string; repo_type?: string }>;
@@ -128,6 +131,7 @@ console.log(
       checked: repos.length,
       events: events.length,
       acknowledged: cleanEventKeys.length,
+      registryDirty,
       dirty,
     },
     null,
@@ -135,6 +139,6 @@ console.log(
   ),
 );
 if (githubOutput) {
-  await appendFile(githubOutput, `dirty=${dirty.length ? "true" : "false"}\n`);
+  await appendFile(githubOutput, `dirty=${registryDirty || dirty.length ? "true" : "false"}\n`);
   await appendFile(githubOutput, `dirty_count=${dirty.length}\n`);
 }

@@ -12,6 +12,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { readManifestJson } from "../.vitepress/theme/manifest-store";
+import { readRegistrySource, sameRegistrySource, type RegistrySource } from "./registry-source.mts";
 import {
   normalizeGitTree,
   treeCacheRelativePath,
@@ -95,6 +96,7 @@ interface PreviousMeta {
   schemaVersion?: number;
   generatedAt?: string;
   repositories?: Record<string, Reference>;
+  registry?: RegistrySource;
 }
 
 async function publicHead(repoId: string): Promise<string> {
@@ -175,6 +177,8 @@ const repoIds = Array.from(
   ),
 ).sort();
 
+const registry = await readRegistrySource(root);
+
 let previous: PreviousMeta = {};
 try {
   previous = JSON.parse(
@@ -185,6 +189,10 @@ try {
 if (!refreshMode) {
   if (path.resolve(output) === path.resolve(persistent))
     throw new Error("构建输出不能覆盖资料树源缓存");
+  if (!sameRegistrySource(previous.registry, registry))
+    throw new Error("资料树缓存与 Registry 来源不一致；请运行 bun scripts/refresh-resource-tree-cache.mts");
+  if (Object.keys(previous.repositories ?? {}).length !== repoIds.length)
+    throw new Error("资料树缓存仓库集合与 Registry 不一致；请重新刷新缓存");
   const missing: string[] = [];
   for (const repoId of repoIds) {
     const reference = previous.repositories?.[repoId];
@@ -208,6 +216,13 @@ if (!refreshMode) {
     throw new Error(`资料树构建缓存不完整：${missing.join(", ")}`);
   await rm(output, { recursive: true, force: true });
   await cp(persistent, output, { recursive: true, force: true });
+  const siteCommit = process.env.EO_PAGES_COMMIT_SHA || process.env.GITHUB_SHA ||
+    git(["rev-parse", "HEAD"], root).trim();
+  await writeFile(
+    path.join(output, "resource-build-meta.json"),
+    JSON.stringify({ ...previous, siteCommit }),
+    "utf8",
+  );
   console.log(
     `[resource-tree] reused ${repoIds.length} repositories from committed cache`,
   );
@@ -321,7 +336,7 @@ const orderedPrevious = Object.fromEntries(
     left.localeCompare(right),
   ),
 );
-const changed =
+const changed = !sameRegistrySource(previous.registry, registry) ||
   JSON.stringify(orderedSnapshots) !== JSON.stringify(orderedPrevious);
 const generatedAt =
   changed || !previous.generatedAt
@@ -332,6 +347,7 @@ await writeFile(
   JSON.stringify({
     schemaVersion: 1,
     generatedAt,
+    registry,
     repositories: orderedSnapshots,
   }),
   "utf8",

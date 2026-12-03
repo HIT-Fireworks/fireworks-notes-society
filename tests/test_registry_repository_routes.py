@@ -29,29 +29,34 @@ metadata_publisher = load_module(
 
 
 class RegistryRepositoryRoutesTest(unittest.TestCase):
-    def test_generation_six_uses_only_repository_routes(self):
+    def test_current_snapshot_uses_only_repository_routes(self):
         routes = json.loads(
             (ROOT / "config" / "repository-file-routes.v4.json").read_text(
                 encoding="utf-8"
             )
         )
-        self.assertEqual(routes["generation"], 6)
+        topology = json.loads((ROOT / "config/repository-topology.v4.json").read_text(encoding="utf-8"))
+        self.assertEqual(routes["generation"], topology["generation"])
         self.assertNotIn("files", routes)
         self.assertNotIn("course_code_routes", routes)
         self.assertNotIn("repository_heads", routes)
-        self.assertEqual(len(routes["repository_routes"]), 16_454)
+        self.assertEqual(
+            {route["route_key"]: route["repo_id"] for route in routes["repository_routes"]
+             if route["kind"] == "curriculum-course"},
+            {code: repo_id for repo_id, repo in topology["repositories"].items()
+             for code in repo.get("course_codes", [])},
+        )
         self.assertTrue(
             all(
                 set(route) == {"kind", "physical_repository_id", "repo_id", "route_key"}
                 for route in routes["repository_routes"]
             )
         )
-        self.assertEqual(
-            sum(route["kind"] == "special-topic" for route in routes["repository_routes"]),
-            18,
-        )
+        for route in routes["repository_routes"]:
+            if route["kind"] == "special-topic":
+                self.assertIn(topology["repositories"][route["repo_id"]]["repo_type"], {"shared", "competition"})
 
-    def test_generation_six_does_not_persist_old_algorithm_provenance(self):
+    def test_current_snapshot_does_not_persist_old_algorithm_provenance(self):
         manifest = json.loads(
             (ROOT / "data" / "repository-manifest.no-collection.v4.json").read_text(
                 encoding="utf-8"
@@ -74,8 +79,9 @@ class RegistryRepositoryRoutesTest(unittest.TestCase):
     def test_registry_validator_accepts_repository_route_snapshot(self):
         result = validator.validate(ROOT)
         self.assertTrue(result["valid"])
-        self.assertEqual(result["course_descriptor_count"], 16_436)
-        self.assertEqual(result["repository_route_count"], 16_454)
+        manifest = validator.Store(ROOT / "data/repository-manifest.no-collection.v4.json").object()
+        self.assertEqual(result["course_descriptor_count"], manifest["summary"]["course_descriptor_count"])
+        self.assertEqual(result["repository_count"], manifest["summary"]["repository_count"])
 
 
     def test_publisher_recovers_when_push_completed_before_receipt(self):
@@ -91,18 +97,21 @@ class RegistryRepositoryRoutesTest(unittest.TestCase):
         self.assertEqual(receipt["status"], "prepared")
 
     def test_metadata_publisher_derives_all_affected_repositories(self):
-        topology, _manifest, _names = metadata_publisher.current_snapshot()
-        _baseline_ref, baseline = metadata_publisher.previous_topology(
-            topology["generation"]
-        )
+        baseline = {"repositories": {
+            "CHANGED-CODES": {"course_codes": ["C001"], "display_name": "课程甲"},
+            "CHANGED-NAME": {"course_codes": ["C002"], "display_name": "旧名称"},
+            "UNCHANGED": {"course_codes": ["C003"], "display_name": "课程丙"},
+            "REMOVED": {"course_codes": ["C004"], "display_name": "旧仓库"},
+        }}
+        current = {"repositories": {
+            "CHANGED-CODES": {"course_codes": ["C001", "C004"], "display_name": "课程甲"},
+            "CHANGED-NAME": {"course_codes": ["C002"], "display_name": "新名称"},
+            "UNCHANGED": baseline["repositories"]["UNCHANGED"],
+            "ADDED": {"course_codes": ["C005"], "display_name": "新仓库"},
+        }}
         self.assertEqual(
-            metadata_publisher.affected_repository_ids(baseline, topology),
-            [
-                "22MA15024",
-                "COURSES-MIG-C0683EE403A5",
-                "COURSES-RA-43B4396AA956",
-                "COURSES-RA-ABB94F5BF175",
-            ],
+            metadata_publisher.affected_repository_ids(baseline, current),
+            ["ADDED", "CHANGED-CODES", "CHANGED-NAME"],
         )
 
     def test_metadata_identity_ignores_registry_only_commits(self):

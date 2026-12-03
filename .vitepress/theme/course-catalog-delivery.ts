@@ -106,15 +106,17 @@ export async function publishCourseCatalog(outDir: string): Promise<void> {
 function normalizeScope(value: string): string { const scope = value.trim().replace(/^\/+|\/+$/g, ""); return scope ? `/${scope}` : "/"; }
 function resourcePageMap(): Record<string, string[]> {
   const file = path.resolve(import.meta.dirname, "../../config/resource-page-repositories.v1.json");
-  try {
-    const document = JSON.parse(readFileSync(file, "utf8")) as { pages?: Record<string, { path?: string; repoIds?: string[] }> };
-    const result: Record<string, string[]> = {};
-    for (const page of Object.values(document.pages ?? {})) {
-      const scope = normalizeScope(page.path ?? "/");
-      result[scope] = Array.from(new Set([...(result[scope] ?? []), ...(page.repoIds ?? [])])).sort();
+  const document = JSON.parse(readFileSync(file, "utf8")) as { schemaVersion: number; pages: Record<string, { path: string; repoIds: string[] }> };
+  if (document.schemaVersion !== 1 || !document.pages) throw new Error("资料页面范围配置无效");
+  const result: Record<string, string[]> = Object.create(null);
+  for (const [name, page] of Object.entries(document.pages)) {
+    if (typeof page?.path !== "string" || page.path !== normalizeScope(page.path) || !Array.isArray(page.repoIds) || page.repoIds.some(id => typeof id !== "string" || !id)) {
+      throw new Error(`资料页面范围配置无效：${name}`);
     }
-    return result;
-  } catch { return {}; }
+    if (Object.hasOwn(result, page.path)) throw new Error(`资料页面范围重复：${page.path}`);
+    result[page.path] = Array.from(new Set(page.repoIds)).sort();
+  }
+  return result;
 }
 
 export function courseCatalogDeliveryPlugin(): Plugin {
@@ -131,8 +133,9 @@ export function courseCatalogDeliveryPlugin(): Plugin {
     load(id, options) {
       if (id === resolvedResourcesId) {
         const storePath = JSON.stringify(path.resolve(import.meta.dirname, "resource-tree-store.ts"));
-        if (options?.ssr) return `import { getResourceTreeSnapshots } from ${storePath}; const pageMap=${pageMap}; export async function loadRepositoryResources(scope="/"){const ids=pageMap[scope]||pageMap["/"]||[];const snapshots=getResourceTreeSnapshots(ids);return ids.flatMap(repoId=>{const snapshot=snapshots.get(repoId);return snapshot?snapshot.entries.filter(entry=>entry.type==="blob").map(entry=>({repoId,commit:snapshot.commit,treeSha:snapshot.treeSha,path:entry.path,name:entry.name,routeKind:entry.category,size:entry.size??0})):[];});}`;
-        return `const pageMap=${pageMap};const cache=globalThis.__fireworksResourceSnapshots??=new Map();export async function loadRepositoryResources(scope="/"){const ids=pageMap[scope]||pageMap["/"]||[];const results=[];for(const repoId of ids){let cached=cache.get(repoId);if(!cached){const head=await fetch("/api/resource-head/"+encodeURIComponent(repoId));if(!head.ok)throw new Error("资料版本读取失败："+head.status);const v=await head.json();const response=await fetch("/resource-tree/v1/"+encodeURIComponent(repoId)+"/"+v.commit+"/"+v.treeSha+".json");if(!response.ok)throw new Error("资料树加载失败："+response.status);const snapshot=await response.json();const files=snapshot.entries.filter(e=>e.type==="blob").map(e=>({repoId,commit:snapshot.commit,treeSha:snapshot.treeSha,path:e.path,name:e.name,routeKind:e.category,size:e.size??0}));cached={snapshot,files};cache.set(repoId,cached);}results.push(...cached.files);}return results;}`;
+        const select = `const normalized=scope.trim().replace(/^\\/+|\\/+$/g,"");const ids=pageMap[normalized?"/"+normalized:"/"];if(!ids)throw new Error("资料范围未配置："+scope);`;
+        if (options?.ssr) return `import { getResourceTreeSnapshots } from ${storePath}; const pageMap=${pageMap}; export async function loadRepositoryResources(scope="/"){${select}const snapshots=getResourceTreeSnapshots(ids);return ids.flatMap(repoId=>{const snapshot=snapshots.get(repoId);return snapshot?snapshot.entries.filter(entry=>entry.type==="blob").map(entry=>({repoId,commit:snapshot.commit,treeSha:snapshot.treeSha,path:entry.path,name:entry.name,routeKind:entry.category,size:entry.size??0})):[];});}`;
+        return `const pageMap=${pageMap};const cache=globalThis.__fireworksResourceSnapshots??=new Map();export async function loadRepositoryResources(scope="/"){${select}const results=[];for(const repoId of ids){let cached=cache.get(repoId);if(!cached){const head=await fetch("/api/resource-head/"+encodeURIComponent(repoId));if(!head.ok)throw new Error("资料版本读取失败："+head.status);const v=await head.json();const response=await fetch("/resource-tree/v1/"+encodeURIComponent(repoId)+"/"+v.commit+"/"+v.treeSha+".json");if(!response.ok)throw new Error("资料树加载失败："+response.status);const snapshot=await response.json();const files=snapshot.entries.filter(e=>e.type==="blob").map(e=>({repoId,commit:snapshot.commit,treeSha:snapshot.treeSha,path:e.path,name:e.name,routeKind:e.category,size:e.size??0}));cached={snapshot,files};cache.set(repoId,cached);}results.push(...cached.files);}return results;}`;
       }
       if (id !== resolvedId) return;
       const check = `if (!/^[a-f0-9]{64}\\.json$/.test(file)) throw new Error("课程详情地址无效");`;

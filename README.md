@@ -63,7 +63,7 @@ fireworks-notes-society/
 
 额外属性在 [`config/course-attributes.v1.json`](config/course-attributes.v1.json) 的 `byCourseCode` 中按完整码配置。去掉首尾空白后，每项必须是 **2–4 个汉字**；不接受标点、斜杠、省略号或内部空格，也不把长说明截短。培养用途在前，配置项按数组顺序去重。不合格项不显示，构建警告指出代码和从零起的数组下标；执行 `bun test scripts/course-attributes.test.mts` 可校验实际配置，存在错误会失败。无有效标签时不留占位。
 
-当前数据包含 4,613 份培养方案及执行教学计划、16,431 个课程代码、226,560 条原始记录，其中 224,601 条有代码课程安排按计划 ID 完整保存在数据包中。没有代码的原始记录仍完整保留在管理数据中。
+当前数据包含 4,613 份培养方案及执行教学计划、16,436 个课程代码描述、226,560 条原始记录，其中 224,601 条有代码课程安排按计划 ID 完整保存在数据包中。没有代码的原始记录仍完整保留在管理数据中。
 
 课程目录维护：
 
@@ -77,7 +77,7 @@ fireworks-notes-society/
 - 数据契约测试：`bun run test:courses`；
 - 完整构建：`bun run docs:build`。
 
-构建期先读取资料仓真实 Git Tree，再生成完整 SSG 首屏和版本化 Tree 缓存。浏览器 hydration 复用 SSG 快照；水合后只检查仓库 head，commit 变化时才后台加载新 Tree。`repository-resources.json` 已删除，运行时不依赖 Registry 文件清单。
+刷新时从资料仓固定 commit 读取真实 Git Tree；构建期只校验并消费已提交的完整 Tree 缓存，不访问 GitHub，再生成完整 SSG 首屏。浏览器 hydration 复用 SSG 快照；水合后只检查仓库 head，commit 变化时才后台加载新 Tree。`repository-resources.json` 已删除，运行时不依赖 Registry 文件清单。
 
 ## 资料入口与旧页面
 
@@ -100,7 +100,7 @@ fireworks-notes-society/
 
 资料使用预设中文分类：`教材/`、`笔记/`、`课件/`、`试卷/`、`作业/`、`实验/`、`软件/`、`教程/`、`模板/`、`项目/`、`其他/`。只创建有实际文件的分类，不添加空目录占位文件。维护者不得自行新增根级分类；确有新分类需要时，先统一修改管理规则。仓库根目录仅保留 README、LICENSE、repository.toml 和必要配置；软件包、代码项目、多文件文档在分类内保留完整结构。
 
-当前快照包括 176 个受控仓库，其中 117 个有资料仓，完整维护 3,857 个原始文件（9,159,380,782 字节）。资料及模板仓不运行独立 CI；Registry 集中核验分片、课程绑定、教学计划索引和文件路径；主站代码检查及管理工具测试只在相应 PR 或手动验收时运行，Windows 包仅按发布 Tag 或手动打包。
+受控仓库集合与课程绑定以同步的 Registry 快照为准；当前快照完整维护 3,857 个原始文件（9,159,380,782 字节）的迁移来源证据，现行文件以各资料仓真实 Git Tree 为准。资料及模板仓不运行独立 CI；Registry 集中核验分片、课程绑定、教学计划索引和仓库路由；主站代码检查及管理工具测试只在相应 PR 或手动验收时运行，Windows 包仅按发布 Tag 或手动打包。
 
 ```sh
 python scripts/validate-registry.py --root .
@@ -109,6 +109,24 @@ bun run docs:build
 ```
 
 一次性迁移执行器与冻结证据位于 `scripts/complete-repository-cutover.py` 和 `data/repository-flat-migration/`，不是日常内容管理入口。
+
+### Registry 与主站同步
+
+仓库拆分、合并或课程重新归仓在 Registry 发布后，还必须按 **Registry 快照 → 页面范围 → Git Tree 缓存 → 主站构建** 的顺序发布主站，不能只刷新资料仓 head。主站同步命令只读取 Registry，不修改 Registry 或资料仓，也不复制资料正文：
+
+```sh
+# 日常同步；正式发布可把 main 换成 Registry 的完整 commit SHA
+python3 scripts/sync-site-registry.py --ref main
+# 在课程绑定与页面范围同步完成后刷新 Git Tree
+bun scripts/refresh-resource-tree-cache.mts
+bun run docs:build
+```
+
+同步命令先取得固定 commit，校验 schema、课程绑定、教学计划索引及全部递归分片；在替换旧 manifest 前调用 `scripts/sync-resource-page-repositories.py`，使页面范围能同时读取新旧关系，再原样导入 manifest、topology、仓库路由及依赖分片。`config/resource-page-scopes.v1.json` 保存页面范围的稳定依据，`config/resource-page-repositories.v1.json` 是当前仓库映射；二者与快照一起提交。已有内容寻址分片若发生字节冲突，同步会失败而不是覆盖。
+
+`data/registry-source.v1.json` 记录实际 Registry commit、generation 与三个根输入的 SHA-256；相同输入重复同步不写入时间戳，也不重写未变化文件。构建缓存和公开构建信息携带该来源，避免相同仓库集合下的重新归仓被旧缓存掩盖。公开 `/resource-tree/resource-build-meta.json` 还以 `siteCommit` 标明网站实际构建提交。离线复用已固定的 checkout 时可传入 `--registry-root <路径> --ref <完整 SHA>`。
+
+每日任务先同步 Registry 和页面范围，再比较线上来源与资料仓 head。只要 Registry 输入变化、线上 Registry 来源落后或任一资料仓 head 未部署，就刷新并共同提交快照、页面范围、来源凭据和 Tree 缓存，由 EdgeOne 触发生产构建；已提交输入均无变化而线上仍落后时以空提交重试部署。
 
 ## 🚀 快速开始
 

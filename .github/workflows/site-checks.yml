@@ -9,13 +9,18 @@ on:
       - 'config/course-attributes.v1.json'
       - 'config/course-groups.v1.json'
       - 'config/repository-*.v4.json'
+      - 'config/.fireworks-json/**'
+      - 'config/resource-page-*.v1.json'
       - 'data/repository-manifest.no-collection.v4.json'
       - 'data/.fireworks-json/**'
+      - 'data/registry-source.v1.json'
+      - 'data/resource-tree-cache/**'
       - 'package.json'
       - 'bun.lock'
       - 'vite*.mts'
       - 'tsconfig.json'
       - '.github/workflows/site-checks.yml'
+      - '.github/workflows/resource-daily-rebuild.yml'
       - 'config/registry-checks.workflow.yml'
   workflow_dispatch:
 permissions:

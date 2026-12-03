@@ -144,8 +144,8 @@ def locations(root):
     return [root / 'data/repository-manifest.no-collection.v4.json', root / 'config/repository-topology.v4.json', root / 'config/repository-file-routes.v4.json']
 
 
-def validate(root):
-    ms, ts, fs = [Store(p) for p in locations(root)]
+def validate(root, *, stores=None):
+    ms, ts, fs = stores if stores is not None else [Store(p) for p in locations(root)]
     for store in [ms, ts, fs]:
         store.verify()
     manifest, topology, routes = ms.object(), ts.expand(ts.raw), fs.expand(fs.raw)
