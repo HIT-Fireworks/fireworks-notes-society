@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import type { Plugin } from "vite";
 import { getCourseCatalogIndex, getCourseDetailCatalog, getCourseDetailPage, type CourseCatalogIndex, type CourseCatalogOccurrence, type CourseDetailCatalog } from "./course-catalog";
@@ -54,6 +54,12 @@ export function getCourseCatalogDelivery(): CourseCatalogDelivery {
   return cachedDelivery!;
 }
 
+function prepareData(root: string, script: string, output: string, env?: NodeJS.ProcessEnv): void {
+  const child = spawnSync("bun", ["--smol", path.join(root, "scripts", script), output], { cwd: root, env, stdio: "inherit" });
+  if (child.error) throw child.error;
+  if (child.status !== 0) throw new Error(`课程数据准备失败：${script} ${child.signal ? `signal=${child.signal}` : `exit=${child.status}`}`);
+}
+
 export function prepareCourseCatalogBuild(): void {
   const root = path.resolve(import.meta.dirname, "../..");
   const cache = path.join(root, ".vitepress/cache");
@@ -61,9 +67,9 @@ export function prepareCourseCatalogBuild(): void {
   const directory = mkdtempSync(path.join(cache, "course-build-"));
   const resourceTreeDirectory = path.join(directory, "resource-tree");
   try {
-    execFileSync("bun", [path.join(root, "scripts/build-resource-tree.mts"), resourceTreeDirectory], { cwd: root, stdio: "inherit" });
+    prepareData(root, "build-resource-tree.mts", resourceTreeDirectory);
     setResourceTreeDirectory(resourceTreeDirectory);
-    execFileSync("bun", [path.join(root, "scripts/write-course-catalog-client.mts"), directory], { cwd: root, stdio: "inherit", env: { ...process.env, FIREWORKS_RESOURCE_TREE_DIR: resourceTreeDirectory } });
+    prepareData(root, "write-course-catalog-client.mts", directory, { ...process.env, FIREWORKS_RESOURCE_TREE_DIR: resourceTreeDirectory });
     buildState[buildStateKey] = { directory };
   } catch (error) { rmSync(directory, { recursive: true, force: true }); throw error; }
 }

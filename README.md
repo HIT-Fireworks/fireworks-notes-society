@@ -70,6 +70,8 @@ fireworks-notes-society/
 
 刷新时从资料仓固定 commit 读取真实 Git Tree；构建期只校验并消费已提交的完整 Tree 缓存，不访问 GitHub，再生成完整 SSG 首屏。浏览器 hydration 复用 SSG 快照；水合后只检查仓库 head，commit 变化时才后台加载新 Tree。`repository-resources.json` 已删除，运行时不依赖 Registry 文件清单。
 
+资料树准备和每日 head 检查只需要 Registry 的仓库列表。课程中心逐分片校验来源，内存中只保留课程页面所需字段；详细分类证据仍在同一固定 Registry 提交中，不重复装载到学生目录。
+
 ## 资料入口与旧页面
 
 `/lessons` 和保留的手写导航页按“页面 → 资料仓库 ID”范围展示仓库 Tree；该映射不包含文件路径、大小或课程级文件归属。下载固定到快照 commit，软件包和多文件文档保留实际相对路径。

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readManifestJson } from "../.vitepress/theme/manifest-store.ts";
+import { readManifestJson, readManifestView } from "../.vitepress/theme/manifest-store.ts";
 import { basename } from "node:path";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
@@ -44,13 +44,48 @@ const coursesByCode = new Map(
 );
 
 type CurriculumRecord = Record<string, unknown> & { course_code?: string; course_name?: string; source_plan: string };
-const manifest = readManifestJson<{
+// Keep expected source values independent of the production selector, without
+// retaining a second copy of the Registry's unused evidence and provenance.
+const manifest = readManifestView<{
   classification: unknown;
   curriculum_records: CurriculumRecord[];
   curriculum_plans: { plan_id: string; major_name: string; plan_traits: Record<string, { value: string | string[] | null; status: string }> }[];
-  course_descriptors: { course_code: string; course_name?: string; course_attributes: { display_badges: { id: string; label: string; hint: string | null; order: number; evidence_refs: string[] }[] } }[];
-  repositories: { course_codes?: string[] }[];
-}>(courseCatalogSourceFiles()[0]);
+  course_descriptors: { course_code: string; course_name?: string; repo_id?: string; course_attributes: { display_badges: { id: string; label: string; hint: string | null; order: number; evidence_refs: string[] }[] } }[];
+  repositories: { repo_id?: string; course_codes?: string[] }[];
+}>(courseCatalogSourceFiles()[0], {
+  classification: {
+    schema_version: true, input_digest: true, ruleset_digest: true,
+    generator_version: true, taxonomy_version: true,
+    gate: { status: true, reasons: true, approval_refs: true },
+  },
+  curriculum_plans: {
+    plan_id: true, source_kind: true, entry_cohort: true, plan_version: true,
+    department_code: true, school_name: true, major_code: true, major_name: true,
+    major_full_name: true, program_type: true,
+    plan_traits: {
+      program_kind: { value: true, status: true },
+      degree_path: { value: true, status: true },
+      cooperation: { value: true, status: true },
+      student_population: { value: true, status: true },
+      special_tracks: { value: true, status: true },
+      teaching_languages: { value: true, status: true },
+    },
+  },
+  curriculum_records: {
+    record_id: true, source_plan: true, source_section: true, source_ordinal: true,
+    course_code: true, course_name: true, repo_id: true, recommended_year_semester: true,
+    relation: { module_id: true, direction_key: true },
+    credit: true, total_hours: true, assessment_method: true, course_nature: true,
+    course_category: true, offering_college: true,
+  },
+  course_descriptors: {
+    course_code: true, course_name: true, repo_id: true,
+    course_attributes: {
+      display_badges: { id: true, label: true, hint: true, order: true, evidence_refs: true },
+    },
+  },
+  repositories: { repo_id: true, course_codes: true },
+});
 
 const recordsByCode = new Map<string | undefined, CurriculumRecord[]>();
 for (const record of manifest.curriculum_records) {
@@ -820,7 +855,7 @@ test("规则分片或 pin 单独更新会刷新投影，失败不改变最后通
   mkdirSync(theme, { recursive: true });
   mkdirSync(join(data, ".fireworks-json"), { recursive: true });
   try {
-    for (const file of ["course-catalog.ts", "course-attributes.ts", "manifest-store.ts", "resource-tree.ts", "resource-tree-store.ts"]) {
+    for (const file of ["course-catalog.ts", "course-attributes.ts", "site-manifest-view.ts", "manifest-store.ts", "resource-tree.ts", "resource-tree-store.ts"]) {
       copyFileSync(new URL(`../.vitepress/theme/${file}`, import.meta.url), join(theme, file));
     }
     const fixture = syntheticManifest({

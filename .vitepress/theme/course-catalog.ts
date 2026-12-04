@@ -1,5 +1,6 @@
 import path from "node:path";
-import { readManifestJson } from "./manifest-store";
+import { readManifestJson, readManifestView } from "./manifest-store";
+import { courseCatalogManifestFields } from "./site-manifest-view";
 import { assertClassification, projectCourseAttributes, projectPlanTraits, type CoursePlanTraits } from "./course-attributes";
 import { filesFromSnapshot, statsFromSnapshot, type ResourceFile } from "./resource-tree";
 import { getResourceTreeSnapshots, resourceTreeSourceFiles } from "./resource-tree-store";
@@ -372,7 +373,7 @@ export function buildCourseCatalog(manifest: CourseCatalogManifestData): {
 }
 
 export function getCourseCatalogIndex(): CourseCatalogIndex {
-  const manifest = readManifestJson<CourseCatalogManifestData>(manifestPath);
+  const manifest = readManifestView<CourseCatalogManifestData>(manifestPath, courseCatalogManifestFields, true);
   const provenance = readManifestJson<unknown>(registrySourcePath);
   if (!indexCache || sourceCache?.deref() !== manifest || registrySource !== provenance) {
     // Publish the replacement only after every required projection succeeds.

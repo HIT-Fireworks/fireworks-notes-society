@@ -1,6 +1,7 @@
 import { appendFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
-import { readManifestJson } from "../.vitepress/theme/manifest-store";
+import { readManifestView } from "../.vitepress/theme/manifest-store";
+import { repositoryManifestFields } from "../.vitepress/theme/site-manifest-view";
 import path from "node:path";
 import { readRegistrySource, sameRegistrySource, type RegistrySource } from "./registry-source.mts";
 
@@ -99,9 +100,9 @@ export async function checkResourceDirty({
   }
   const registryDirty = !sameRegistrySource(built.registry, registry);
   const siteDirty = built.siteCommit !== siteCommit;
-  const manifest = readManifestJson<{
+  const manifest = readManifestView<{
     repositories: Array<{ repo_id: string; repo_type: string; status: string }>;
-  }>(path.join(root, "data/repository-manifest.no-collection.v4.json"));
+  }>(path.join(root, "data/repository-manifest.no-collection.v4.json"), repositoryManifestFields);
   const repos = manifest.repositories
     .filter((repo) => repo.status === "current" && ["course", "shared", "competition"].includes(repo.repo_type))
     .map((repo) => repo.repo_id)

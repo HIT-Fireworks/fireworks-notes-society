@@ -11,7 +11,8 @@ import {
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { readManifestJson } from "../.vitepress/theme/manifest-store";
+import { readManifestView } from "../.vitepress/theme/manifest-store";
+import { repositoryManifestFields } from "../.vitepress/theme/site-manifest-view";
 import { readRegistrySource, sameRegistrySource, type RegistrySource } from "./registry-source.mts";
 import {
   normalizeGitTree,
@@ -163,7 +164,7 @@ async function publicTree(
   }
 }
 
-const manifest = readManifestJson<{ repositories: Repository[] }>(manifestPath);
+const manifest = readManifestView<{ repositories: Repository[] }>(manifestPath, repositoryManifestFields);
 const repoIds = Array.from(
   new Set(
     (manifest.repositories ?? [])

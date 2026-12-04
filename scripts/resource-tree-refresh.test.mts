@@ -29,7 +29,7 @@ async function fixture(t: TestContext) {
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const file of [
     "scripts/build-resource-tree.mts", "scripts/refresh-resource-tree-cache.mts", "scripts/registry-source.mts",
-    ".vitepress/theme/manifest-store.ts", ".vitepress/theme/resource-tree.ts",
+    ".vitepress/theme/manifest-store.ts", ".vitepress/theme/site-manifest-view.ts", ".vitepress/theme/resource-tree.ts",
   ]) {
     const target = path.join(root, file);
     await mkdir(path.dirname(target), { recursive: true });
