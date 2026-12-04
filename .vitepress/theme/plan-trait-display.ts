@@ -1,0 +1,14 @@
+import type { CourseCatalogPlan } from "./course-catalog";
+
+// This describes the evidence status of the existing plan metadata, not a course badge.
+const programKindHints = {
+  confirmed: "培养类型：Registry 已按来源证据确认。",
+  inferred: "培养类型：由 Registry 规则推断，并非教务明示。",
+  unknown: "培养类型：Registry 尚无足够证据确认。",
+  conflicted: "培养类型：Registry 记录了相互冲突的证据。",
+};
+
+export function programKindHint(traits: CourseCatalogPlan["planTraits"] | undefined): string | undefined {
+  const status = traits?.program_kind?.status;
+  return status && programKindHints[status];
+}

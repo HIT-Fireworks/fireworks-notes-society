@@ -12,6 +12,7 @@ export function serializeResourceFiles(files: CourseDetailFile[]): string {
 
 <script setup lang="ts">
 import type { CourseDetailData, CourseDetailPlan } from "../course-catalog";
+import { programKindHint } from "../plan-trait-display";
 import CourseNameLine from "./CourseNameLine.vue";
 import RepositoryResources from "./RepositoryResources.vue";
 
@@ -78,7 +79,7 @@ const sectionLabel = (item: DetailArrangement) => {
     </nav>
 
     <header class="course-heading">
-      <CourseNameLine :labels="course.attributeLabels"><h1>{{ course.name }}</h1></CourseNameLine>
+      <CourseNameLine :labels="course.attributeLabels" :hints="course.attributeHints"><h1>{{ course.name }}</h1></CourseNameLine>
       <p v-if="course.name === course.code">教务未提供名称</p>
     </header>
 
@@ -194,7 +195,7 @@ const sectionLabel = (item: DetailArrangement) => {
               <td data-label="培养学院">
                 {{ arrangementPlan(item).school || "未标注" }}
               </td>
-              <td data-label="专业">
+              <td data-label="专业" :title="programKindHint(arrangementPlan(item).planTraits)">
                 {{ majorLabel(item) }}
                 <span class="major-code">{{
                   arrangementPlan(item).majorCode || "代码未标注"

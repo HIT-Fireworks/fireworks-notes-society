@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { spawnSync } from "node:child_process";
 import {
   readFileSync,
+  copyFileSync,
   mkdtempSync,
   mkdirSync,
   writeFileSync,
@@ -12,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   buildCourseCatalogDelivery,
   courseCatalogDeliveryPlugin,
@@ -30,6 +32,7 @@ import {
   getCourseDetails,
   sortTerms,
   selectDiverseCourseNames,
+  type CourseCatalogManifestData,
 } from "../.vitepress/theme/course-catalog.ts";
 import { createServer } from "vite";
 import coursePaths from "../courses/[code].paths.ts";
@@ -42,9 +45,10 @@ const coursesByCode = new Map(
 
 type CurriculumRecord = Record<string, unknown> & { course_code?: string; course_name?: string; source_plan: string };
 const manifest = readManifestJson<{
+  classification: unknown;
   curriculum_records: CurriculumRecord[];
-  curriculum_plans: { plan_id: string; major_name: string }[];
-  course_descriptors: { course_code: string; course_name?: string }[];
+  curriculum_plans: { plan_id: string; major_name: string; plan_traits: Record<string, { value: string | string[] | null; status: string }> }[];
+  course_descriptors: { course_code: string; course_name?: string; course_attributes: { display_badges: { id: string; label: string; hint: string | null; order: number; evidence_refs: string[] }[] } }[];
   repositories: { course_codes?: string[] }[];
 }>(courseCatalogSourceFiles()[0]);
 
@@ -58,54 +62,71 @@ const descriptorByCode = new Map(
   manifest.course_descriptors.map((item) => [item.course_code, item]),
 );
 
-test("真实光学课程按完整代码标注培养用途，目录与详情不改教务名称", () => {
-  const examples = [
-    ["22PH22006F", "光学", ["仅辅修"]],
-    ["22PH22010", "光学", undefined],
-    ["13SD11200800", "光学(双语)", ["共用", "必修"]],
-  ] as const;
-  const detailCatalog = getCourseDetailCatalog();
-  for (const [code, name, labels] of examples) {
-    const summary = coursesByCode.get(code)!;
-    const page = getCourseDetailPage(code, detailCatalog);
-    assert.equal(summary.name, name);
-    assert.equal(page.course.name, name);
-    assert.deepEqual(summary.attributeLabels, labels);
-    assert.deepEqual(page.course.attributeLabels, labels);
-    for (const label of labels ?? []) assert.ok(!summary.aliases.includes(label));
-  }
-});
+const traitKeys = ["program_kind", "degree_path", "cooperation", "student_population", "special_tracks", "teaching_languages"] as const;
 
-test("真实中外合作课程按全部归属方案判定，普通涉外专业和共用课不继承标签", () => {
-  const cooperativeNames = new Set([
-    "大数据管理与应用（中外合作）", "电气工程及其自动化(中外合作)", "工业设计（合作办学）",
-    "化学（中外合作）", "环境生态工程（鲍曼合作办学）", "建筑学（合作办学）",
-    "生物技术（中外合作）", "数学与应用数学（中外合作）", "数字媒体艺术（合作办学）",
-    "应用物理学（中外合作）", "智慧建筑与建造（中外合作）",
-  ]);
-  const planNames = new Map(manifest.curriculum_plans.map((plan) => [plan.plan_id, plan.major_name]));
-  const groups = { exclusive: 0, mixed: 0, internationalTrade: 0 };
-  for (const course of catalog.courses) {
-    const records = recordsByCode.get(course.code) ?? [];
-    const names = records.map((record) => planNames.get(record.source_plan)!);
-    const expected = names.length > 0 && names.every((name) => cooperativeNames.has(name));
-    assert.equal(course.attributeLabels?.includes("中外合作") ?? false, expected, course.code);
-    assert.deepEqual(details.get(course.code)!.attributeLabels, course.attributeLabels, course.code);
-    if (expected) groups.exclusive++;
-    else if (names.some((name) => cooperativeNames.has(name))) groups.mixed++;
-    if (names.includes("国际经济与贸易")) {
-      groups.internationalTrade++;
-      assert.ok(!course.attributeLabels?.includes("中外合作"), course.code);
+// Historical aggregation fixtures have no classification evidence. Give them
+// explicit synthetic unknown traits and no badges, never a production fallback.
+function syntheticManifest(input: Omit<CourseCatalogManifestData, "classification">): CourseCatalogManifestData {
+  const descriptors = new Map(input.course_descriptors.map((item) => [String(item.course_code), item]));
+  const codes = [
+    ...input.curriculum_records.map((item) => item.course_code),
+    ...input.repositories.flatMap((item) => Array.isArray(item.course_codes) ? item.course_codes : []),
+  ];
+  for (const code of codes) if (typeof code === "string" && code && !descriptors.has(code)) descriptors.set(code, { course_code: code });
+  return {
+    ...input,
+    classification: {
+      schema_version: 1, input_digest: "1".repeat(64), ruleset_digest: "2".repeat(64),
+      generator_version: "synthetic-generator-v1", taxonomy_version: "synthetic-taxonomy-v1",
+      gate: { status: "pass", reasons: [], approval_refs: [] },
+    },
+    curriculum_plans: input.curriculum_plans.map((plan) => ({
+      ...plan,
+      plan_traits: Object.fromEntries(traitKeys.map((key) => [key, { value: null, status: "unknown", rule_id: "fixture.unknown", evidence_refs: [], scope: { plan_id: plan.plan_id } }])),
+    })),
+    course_descriptors: [...descriptors.values()].map((descriptor) => ({ ...descriptor, course_attributes: { display_badges: [] } })),
+  };
+}
+
+test("全部真实完整代码的目录和详情徽章与 Registry 描述逐项一致", () => {
+  const detailCatalog = getCourseDetailCatalog();
+  assert.deepEqual(new Set(catalog.courses.map((course) => course.code)), new Set(descriptorByCode.keys()));
+  for (const summary of catalog.courses) {
+    const descriptor = descriptorByCode.get(summary.code)!;
+    const badges = descriptor.course_attributes.display_badges;
+    const labels = badges.length ? badges.map((badge) => badge.label) : undefined;
+    const hints = Object.fromEntries(badges.flatMap((badge) => badge.hint === null ? [] : [[badge.label, badge.hint]]));
+    const expectedHints = Object.keys(hints).length ? hints : undefined;
+    const page = getCourseDetailPage(summary.code, detailCatalog);
+    for (const course of [summary, details.get(summary.code)!, page.course]) {
+      assert.deepEqual(course.attributeLabels, labels, summary.code);
+      assert.deepEqual(course.attributeHints, expectedHints, summary.code);
+      assert.equal(course.name, summary.name, summary.code);
+      assert.deepEqual(course.aliases, summary.aliases, summary.code);
+      if (!badges.length) {
+        assert.ok(!Object.hasOwn(course, "attributeLabels"), summary.code);
+        assert.ok(!Object.hasOwn(course, "attributeHints"), summary.code);
+      }
     }
   }
-  assert.ok(groups.exclusive > 0 && groups.mixed > 0 && groups.internationalTrade > 0);
-  assert.deepEqual(coursesByCode.get("22CC22010C")!.attributeLabels, ["中外合作"]);
-  assert.equal(coursesByCode.get("22CC22010C")!.repoId, "COURSES-G172-85B47C60DD");
-  assert.equal(coursesByCode.get("08N1451011")!.repoId, "22CC15003");
-  assert.ok(!coursesByCode.get("08N1451011")!.attributeLabels?.includes("中外合作"));
 });
 
-test("加载真实 Git Tree 后合作课仍为空仓，普通化学课保持五个真实文件", () => {
+test("全部真实方案及课程详情仅投影对应 plan_id 的六项值和原始状态", () => {
+  const expectedById = new Map(manifest.curriculum_plans.map((plan) => [plan.plan_id,
+    Object.fromEntries(traitKeys.map((key) => [key, { value: plan.plan_traits[key].value, status: plan.plan_traits[key].status }])),
+  ]));
+  const detailCatalog = getCourseDetailCatalog();
+  for (const plan of [...catalog.plans, ...detailCatalog.plans]) {
+    assert.deepEqual(plan.planTraits, expectedById.get(plan.id), plan.id);
+  }
+  for (const code of details.keys()) {
+    for (const plan of getCourseDetailPage(code, detailCatalog).plans) {
+      assert.deepEqual(plan.planTraits, expectedById.get(plan.id), `${code}/${plan.id}`);
+    }
+  }
+});
+
+test("加载真实 Git Tree 后独立空仓与普通化学课的五个真实文件保持不变", () => {
   // Isolate the snapshot directory from catalog tests that do not load resource trees.
   const codes = new Set(["22CC22010C", "08N1451011"]);
   const records = manifest.curriculum_records.filter((record) => codes.has(record.course_code ?? ""));
@@ -124,16 +145,17 @@ test("加载真实 Git Tree 后合作课仍为空仓，普通化学课保持五�
     env: { ...process.env, FIREWORKS_RESOURCE_TREE_DIR: join(import.meta.dirname, "../data/resource-tree-cache") },
     encoding: "utf8",
     input: JSON.stringify({
+      classification: manifest.classification,
       curriculum_plans: manifest.curriculum_plans.filter((plan) => planIds.has(plan.plan_id)),
       curriculum_records: records,
       course_descriptors: manifest.course_descriptors.filter((descriptor) => codes.has(descriptor.course_code)),
-      repositories: manifest.repositories.filter((repository) => repository.course_codes?.some((code) => codes.has(code))),
+      repositories: manifest.repositories.filter((repository) => repository.course_codes?.some((code) => codes.has(code))).map((repository) => ({ ...repository, course_codes: repository.course_codes!.filter((code) => codes.has(code)) })),
     }),
   });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), [
-    { code: "22CC22010C", repoId: "COURSES-G172-85B47C60DD", fileCount: 0, labels: ["中外合作"] },
-    { code: "08N1451011", repoId: "22CC15003", fileCount: 5, labels: [] },
+    { code: "22CC22010C", repoId: "COURSES-G172-85B47C60DD", fileCount: 0, labels: descriptorByCode.get("22CC22010C")!.course_attributes.display_badges.map((badge) => badge.label) },
+    { code: "08N1451011", repoId: "22CC15003", fileCount: 5, labels: descriptorByCode.get("08N1451011")!.course_attributes.display_badges.map((badge) => badge.label) },
   ]);
 });
 
@@ -252,7 +274,7 @@ test("课程详情保留紧凑计划引用", () => {
   const detailCatalog = getCourseDetailCatalog();
   for (const plan of detailCatalog.plans) {
     assert.deepEqual(Object.keys(plan).sort(), [
-      "departmentCode", "entryCohort", "id", "majorCode", "majorFullName", "majorName", "planVersion", "programType", "school", "sourceKind", "terms",
+      "departmentCode", "entryCohort", "id", "majorCode", "majorFullName", "majorName", "planTraits", "planVersion", "programType", "school", "sourceKind", "terms",
     ]);
   }
   for (const detail of details.values()) {
@@ -289,6 +311,7 @@ test("课程 slug 唯一且来源文件固定", () => {
   );
   assert.equal(slugs.size, catalog.courses.length);
   assert.deepEqual(courseCatalogSourceFiles().map((file) => basename(file)).filter((file) => file.includes("repository-manifest")), ["repository-manifest.no-collection.v4.json"]);
+  assert.ok(courseCatalogSourceFiles().some((file) => basename(file) === "registry-source.v1.json"));
 });
 
 test("学期排序遵循学年和秋春夏顺序", () => {
@@ -369,7 +392,7 @@ test("培养方案与执行计划身份、同名专业和多条开课记录保�
       { repo_id: "shared-repo", display_name: "共享仓库", course_codes: ["TEST1001", "TEST1002"] },
     ],
   };
-  const result = buildCourseCatalog(fixture);
+  const result = buildCourseCatalog(syntheticManifest(fixture));
   const curriculum = result.index.plans.find(
     (plan) => plan.id === "curriculum-a",
   )!;
@@ -452,7 +475,7 @@ test("培养方案与执行计划身份、同名专业和多条开课记录保�
 test("缺少上游身份证据的旧课程记录会被明确拒绝", () => {
   assert.throws(
     () =>
-      buildCourseCatalog({
+      buildCourseCatalog(syntheticManifest({
         curriculum_plans: [
           {
             plan_id: "legacy-plan",
@@ -468,10 +491,10 @@ test("缺少上游身份证据的旧课程记录会被明确拒绝", () => {
         ],
         course_descriptors: [],
         repositories: [],
-      }),
+      })),
     /缺少稳定身份/,
   );
-  const unknownSection = buildCourseCatalog({
+  const unknownSection = buildCourseCatalog(syntheticManifest({
     curriculum_plans: [
       {
         plan_id: "legacy-plan",
@@ -488,7 +511,7 @@ test("缺少上游身份证据的旧课程记录会被明确拒绝", () => {
     ],
     course_descriptors: [],
     repositories: [],
-  });
+  }));
   assert.equal(unknownSection.index.occurrences[0].sourceSection, undefined);
   assert.equal(
     unknownSection.details.get("TEST1003")?.majors[0].sourceSection,
@@ -496,16 +519,16 @@ test("缺少上游身份证据的旧课程记录会被明确拒绝", () => {
   );
 });
 
-test("冻结旧输入的课程身份投影仍严格小于 5MiB", () => {
+test("冻结旧输入附显式合成未知分类后的紧凑投影仍严格小于 5MiB", () => {
   type Table = { columns: string[]; rows: unknown[][] };
   const fixture: { tables: Record<string, Table> } = JSON.parse(readFileSync(new URL("./fixtures/course-catalog-baseline.json", import.meta.url), "utf8"));
   const expand = (table: Table) => table.rows.map((row) => Object.fromEntries(table.columns.map((key, index) => [key, row[index]])));
-  const result = buildCourseCatalog({
+  const result = buildCourseCatalog(syntheticManifest({
     curriculum_plans: expand(fixture.tables.curriculum_plans),
     curriculum_records: expand(fixture.tables.curriculum_records),
     course_descriptors: expand(fixture.tables.course_descriptors),
     repositories: expand(fixture.tables.repositories),
-  });
+  }));
   assert.equal(result.index.plans.length, 211);
   assert.equal(result.index.courses.length, 2618);
   const bytes = Buffer.byteLength(JSON.stringify({ plans: result.detailPlans, courses: Object.fromEntries(result.details) }));
@@ -663,7 +686,7 @@ test("计划包完整保留各计划记录且目录可定位每份计划", () =>
 });
 
 test("无官方名称的完整代码仍可检索且绑定唯一仓库", () => {
-  const result = buildCourseCatalog({
+  const result = buildCourseCatalog(syntheticManifest({
     curriculum_plans: [{ plan_id: "empty" }],
     curriculum_records: [],
     repositories: [{ repo_id: "shared", course_codes: ["NO-NAME", "NAMED"] }],
@@ -671,7 +694,7 @@ test("无官方名称的完整代码仍可检索且绑定唯一仓库", () => {
       { course_code: "NO-NAME", repo_id: "shared" },
       { course_code: "NAMED", course_name: "官方名称", repo_id: "shared" },
     ],
-  });
+  }));
   assert.equal(result.details.get("NO-NAME")!.name, "NO-NAME");
   assert.equal(result.details.get("NO-NAME")!.repoId, "shared");
   assert.deepEqual(result.details.get("NO-NAME")!.aliases, []);
@@ -785,6 +808,85 @@ test("真实根与新增分片输入受watch覆盖且缓存随输入变化失效
       assert.deepEqual(readManifestJson(input), { value: "second version" });
       assert.ok(patterns.includes(input.replaceAll("\\", "/")));
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("规则分片或 pin 单独更新会刷新投影，失败不改变最后通过的快照", async () => {
+  const root = mkdtempSync(join(tmpdir(), "course-classification-cache-"));
+  const theme = join(root, ".vitepress", "theme");
+  const data = join(root, "data");
+  mkdirSync(theme, { recursive: true });
+  mkdirSync(join(data, ".fireworks-json"), { recursive: true });
+  try {
+    for (const file of ["course-catalog.ts", "course-attributes.ts", "manifest-store.ts", "resource-tree.ts", "resource-tree-store.ts"]) {
+      copyFileSync(new URL(`../.vitepress/theme/${file}`, import.meta.url), join(theme, file));
+    }
+    const fixture = syntheticManifest({
+      curriculum_plans: [{ plan_id: "synthetic-plan" }],
+      curriculum_records: [{ record_id: "synthetic-record", source_plan: "synthetic-plan", course_code: "SYNTHETIC" }],
+      course_descriptors: [{ course_code: "SYNTHETIC", course_name: "合成课程" }],
+      repositories: [],
+    });
+    const classification = fixture.classification as Record<string, unknown>;
+    const saveShard = (value: unknown) => {
+      const bytes = JSON.stringify(value);
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      writeFileSync(join(data, ".fireworks-json", `${sha256}.json`), bytes);
+      return { $fireworks_shards: 1, kind: Array.isArray(value) ? "array" : "object", parts: [{ sha256, bytes: Buffer.byteLength(bytes) }] };
+    };
+    const save = () => writeFileSync(join(data, "repository-manifest.no-collection.v4.json"), JSON.stringify({
+      ...fixture, classification: saveShard(classification), course_descriptors: saveShard(fixture.course_descriptors),
+    }));
+    const pin = join(data, "registry-source.v1.json");
+    writeFileSync(pin, JSON.stringify({ schemaVersion: 1, commit: "1".repeat(40) }));
+    save();
+    const runtime: typeof import("../.vitepress/theme/course-catalog.ts") = await import(pathToFileURL(join(theme, "course-catalog.ts")).href);
+    assert.ok(runtime.courseCatalogWatchFiles().includes(pin));
+    const first = runtime.getCourseCatalogIndex();
+    const firstDetail = runtime.getCourseDetailCatalog();
+    assert.equal(runtime.getCourseCatalogIndex(), first);
+    assert.equal(first.courses[0].attributeLabels, undefined);
+
+    classification.ruleset_digest = "3".repeat(64);
+    fixture.course_descriptors[0].course_attributes = { display_badges: [{ id: "fixture.badge", label: "甲项", hint: "本次规则提示", order: 1, evidence_refs: [] }] };
+    save();
+    const changed = runtime.getCourseCatalogIndex();
+    assert.notEqual(changed, first);
+    assert.deepEqual(changed.courses[0].attributeLabels, ["甲项"]);
+    assert.deepEqual(runtime.getCourseDetailPage("SYNTHETIC").course.attributeHints, { 甲项: "本次规则提示" });
+    assert.equal(firstDetail.courses.SYNTHETIC.attributeLabels, undefined);
+
+    const beforePin = runtime.getCourseDetailCatalog();
+    writeFileSync(pin, JSON.stringify({ schemaVersion: 1, commit: "2".repeat(40) }));
+    const pinned = runtime.getCourseCatalogIndex();
+    const lastGood = runtime.getCourseDetailCatalog();
+    assert.notEqual(pinned, changed);
+    assert.deepEqual(pinned, changed);
+    assert.notEqual(lastGood, beforePin);
+    const snapshot = JSON.stringify(lastGood);
+    for (const status of ["review_required", "blocked"]) {
+      classification.gate = { status, reasons: ["synthetic rejection"], approval_refs: [] };
+      save();
+      assert.throws(() => runtime.getCourseCatalogIndex(), /classification.gate/);
+      assert.throws(() => runtime.getCourseDetailCatalog(), /classification.gate/);
+      assert.equal(JSON.stringify(lastGood), snapshot);
+      assert.deepEqual(runtime.getCourseDetailPage("SYNTHETIC", lastGood).course.attributeLabels, ["甲项"]);
+    }
+    classification.gate = { status: "pass", reasons: [], approval_refs: [] };
+    fixture.course_descriptors[0].course_attributes = { display_badges: null };
+    save();
+    assert.throws(() => runtime.getCourseCatalogIndex(), /course_attributes.display_badges/);
+    assert.equal(JSON.stringify(lastGood), snapshot);
+
+    classification.ruleset_digest = "4".repeat(64);
+    fixture.course_descriptors[0].course_attributes = { display_badges: [] };
+    save();
+    const cleared = runtime.getCourseCatalogIndex().courses[0];
+    assert.equal(cleared.attributeLabels, undefined);
+    assert.equal(cleared.attributeHints, undefined);
+    assert.equal(runtime.getCourseDetailPage("SYNTHETIC").course.attributeLabels, undefined);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

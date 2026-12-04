@@ -6,10 +6,10 @@ pageClass: course-catalog-page
 head:
   - - link
     - rel: stylesheet
-      href: /assets/style.css?v=15
+      href: /assets/style.css?v=16
   - - script
     - type: module
-      src: /assets/course-explorer.js?v=15
+      src: /assets/course-explorer.js?v=16
 ---
 
 <script setup lang="ts">

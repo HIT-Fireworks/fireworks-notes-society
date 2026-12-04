@@ -14,6 +14,7 @@ import type {
 
 import type { CourseCatalogDirectory } from "../course-catalog-delivery";
 import { loadCoursePlan } from "../course-catalog-client";
+import { programKindHint } from "../plan-trait-display";
 import CourseNameLine from "./CourseNameLine.vue";
 
 const { catalog } = defineProps<{ catalog: CourseCatalogDirectory }>();
@@ -512,7 +513,7 @@ const searchTermOptions = computed(() =>
                   ><i class="pi pi-book"
                 /></span>
                 <div>
-                  <CourseNameLine :labels="course.attributeLabels"><h2>{{ course.name }}</h2></CourseNameLine>
+                  <CourseNameLine :labels="course.attributeLabels" :hints="course.attributeHints"><h2>{{ course.name }}</h2></CourseNameLine>
                   <span class="course-code">{{ course.code }}</span>
                 </div>
               </div>
@@ -669,7 +670,7 @@ const searchTermOptions = computed(() =>
             <p>
               {{ selectedPlan.school }} ·
               <span class="course-code">{{ selectedPlan.majorCode }}</span>
-              <span v-if="selectedPlan.programType">
+              <span v-if="selectedPlan.programType" :title="programKindHint(selectedPlan.planTraits)">
                 · {{ selectedPlan.programType }}</span
               >
               ·
@@ -744,7 +745,7 @@ const searchTermOptions = computed(() =>
                           ><i class="pi pi-book"
                         /></span>
                         <div>
-                          <CourseNameLine :labels="item.course.attributeLabels"><h4>{{ item.course.name }}</h4></CourseNameLine>
+                          <CourseNameLine :labels="item.course.attributeLabels" :hints="item.course.attributeHints"><h4>{{ item.course.name }}</h4></CourseNameLine>
                           <span class="course-code">{{
                             item.course.code
                           }}</span>

@@ -1,10 +1,10 @@
 {
-  "commit": "c05c4688d6ff12776e7df4d4f0d7dfb40685166e",
+  "commit": "31f34e3998f31f1ec79bf1d59229f05a15a42198",
   "generation": 7,
   "inputs": {
     "config/repository-file-routes.v4.json": "598a5b015f7829692c1e5765dd6b15ac3dd67d75dc0f98489ec4f4d03aabff21",
     "config/repository-topology.v4.json": "74f3efcce128531acd4dfe1875979f145055ac8953a0a91753b9e0a726810c40",
-    "data/repository-manifest.no-collection.v4.json": "df62c16550610b0e70cc68a2ab7248f79f6325ffe33d034d375e29787d69909b"
+    "data/repository-manifest.no-collection.v4.json": "022790220f59f169c6f4aa6fd7eac2b52a2440b5399c9cc928c61a835425aa96"
   },
   "repository": "HIT-Fireworks/fireworks-course-registry-v2",
   "schemaVersion": 1

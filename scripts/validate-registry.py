@@ -53,10 +53,13 @@ class Store:
         self.dependencies = {self.path}
         self.raw = self.read(self.path)
 
-    def read(self, path):
+    def read_bytes(self, path):
         require(not path.is_symlink() and path.is_file(), f'缺失文件或链接：{path}')
         require(path.stat().st_size <= 8 * 1024 * 1024, f'JSON 未分片或超限：{path}')
-        return parse(path.read_bytes())
+        return path.read_bytes()
+
+    def read(self, path):
+        return parse(self.read_bytes(path))
 
     def parts(self, ref, stack=()):
         require(len(stack) < 128, '分片嵌套过深')
@@ -72,8 +75,7 @@ class Store:
             require(digest not in stack, '分片循环引用')
             require(type(part['bytes']) is int and 0 <= part['bytes'] <= 8 * 1024 * 1024, '分片字节数无效')
             path = directory / (digest + '.json')
-            require(not path.is_symlink() and path.is_file(), f'缺少分片：{path}')
-            data = path.read_bytes()
+            data = self.read_bytes(path)
             require(len(data) == part['bytes'] and hashlib.sha256(data).hexdigest() == digest, f'分片内容校验失败：{path}')
             value = parse(data)
             require(isinstance(value, list if kind == 'array' else dict) and not (isinstance(value, dict) and MARKER in value), '分片容器类型不一致')
@@ -144,11 +146,89 @@ def locations(root):
     return [root / 'data/repository-manifest.no-collection.v4.json', root / 'config/repository-topology.v4.json', root / 'config/repository-file-routes.v4.json']
 
 
-def validate(root, *, stores=None):
+def validate_classification(store, value, report=None):
+    require(isinstance(value, dict), '缺少 classification 投影')
+    classification = store.object(value)
+    require(type(classification.get('schema_version')) is int and classification['schema_version'] == 1,
+            '不支持的 classification schema_version')
+    for field in ('input_digest', 'ruleset_digest'):
+        digest = classification.get(field)
+        require(isinstance(digest, str) and re.fullmatch('[a-f0-9]{64}', digest), f'classification {field} 无效')
+    for field in ('generator_version', 'taxonomy_version'):
+        require(isinstance(classification.get(field), str) and classification[field].strip(), f'classification {field} 缺失或无效')
+    gate = store.expand(classification.get('gate'))
+    require(isinstance(gate, dict) and gate.get('status') == 'pass', 'classification gate 必须为 pass')
+    for field in ('reasons', 'approval_refs'):
+        require(isinstance(gate.get(field), list) and all(isinstance(item, str) for item in gate[field]),
+                f'classification gate {field} 无效')
+    if report is not None:
+        require(isinstance(report, dict) and type(report.get('schema_version')) is int and report['schema_version'] == 1,
+                '不支持的 classification drift report schema_version')
+        require(isinstance(report.get('gate'), dict) and report['gate'].get('status') == 'pass',
+                'classification drift report gate 必须为 pass')
+        for section, field, expected in (
+            ('input', 'candidate_input_sha256', 'input_digest'),
+            ('ruleset', 'after_digest', 'ruleset_digest'),
+        ):
+            container = report.get(section)
+            require(isinstance(container, dict), f'classification drift report {section} 缺失')
+            digest = container.get(field)
+            require(isinstance(digest, str) and re.fullmatch('[a-f0-9]{64}', digest),
+                    f'classification drift report {section}.{field} 无效')
+            require(digest == classification[expected], f'classification drift report {expected} 不一致')
+
+
+def validate_plan_traits(item):
+    traits = item.get('plan_traits')
+    require(isinstance(traits, dict), f'计划缺少 plan_traits：{item["plan_id"]}')
+    for field in ('program_kind', 'degree_path', 'cooperation', 'student_population', 'special_tracks', 'teaching_languages'):
+        trait = traits.get(field)
+        require(isinstance(trait, dict) and 'value' in trait, f'plan_traits {field} 缺失或无效')
+        require(isinstance(trait.get('status'), str) and trait['status'] in {'confirmed', 'inferred', 'unknown', 'conflicted'},
+                f'plan_traits {field}.status 无效')
+        value = trait['value']
+        if field in ('special_tracks', 'teaching_languages'):
+            require(value is None or isinstance(value, list) and all(isinstance(entry, str) for entry in value),
+                    f'plan_traits {field}.value 无效')
+        else:
+            require(value is None or isinstance(value, str), f'plan_traits {field}.value 无效')
+
+
+def validate_course_attributes(item):
+    attributes = item.get('course_attributes')
+    require(isinstance(attributes, dict) and isinstance(attributes.get('display_badges'), list),
+            f'课程缺少 display_badges：{item["course_code"]}')
+    seen, labels, previous_order = set(), set(), None
+    for badge in attributes['display_badges']:
+        require(isinstance(badge, dict), 'display_badges 条目无效')
+        identifier = badge.get('id')
+        require(isinstance(identifier, str) and identifier.strip() and identifier not in seen, 'display_badges id 缺失或重复')
+        seen.add(identifier)
+        label = badge.get('label')
+        require(isinstance(label, str) and 2 <= len(label) <= 4 and all(
+            unicodedata.name(char, '').startswith(('CJK UNIFIED IDEOGRAPH-', 'CJK COMPATIBILITY IDEOGRAPH-'))
+            for char in label
+        ), 'display_badges label 必须为 2–4 汉字')
+        require(label not in labels, 'display_badges label 重复')
+        labels.add(label)
+        require('hint' in badge and (badge['hint'] is None or isinstance(badge['hint'], str)), 'display_badges hint 无效')
+        order = badge.get('order')
+        require(type(order) in (int, float) and -sys.float_info.max <= order <= sys.float_info.max, 'display_badges order 无效')
+        require(previous_order is None or previous_order <= order, 'display_badges 顺序无效')
+        previous_order = order
+        refs = badge.get('evidence_refs')
+        require(isinstance(refs, list) and all(isinstance(ref, str) for ref in refs), 'display_badges evidence_refs 无效')
+
+
+def validate(root, *, stores=None, require_classification=False, classification_report=None):
     ms, ts, fs = stores if stores is not None else [Store(p) for p in locations(root)]
+    manifest = ms.object()
+    classified = require_classification or classification_report is not None or 'classification' in manifest
+    if classified:
+        validate_classification(ms, manifest.get('classification'), classification_report)
     for store in [ms, ts, fs]:
         store.verify()
-    manifest, topology, routes = ms.object(), ts.expand(ts.raw), fs.expand(fs.raw)
+    topology, routes = ts.expand(ts.raw), fs.expand(fs.raw)
     reject_groups(manifest)
     require(manifest.get('schema_version') == 2 and topology.get('schema_version') == routes.get('schema_version') == 4, '数据版本不一致')
     require(topology.get('generation') == routes.get('generation'), '路由与拓扑代次不一致')
@@ -174,6 +254,8 @@ def validate(root, *, stores=None):
         item = ms.expand(raw)
         reject_groups(item)
         code = item['course_code']
+        if classified:
+            validate_course_attributes(item)
         require(code not in descriptors and owners.get(code) == item.get('repo_id'), f'课程描述归属错误：{code}')
         require(item.get('physical_repository_id') == repos[owners[code]].get('physical_repository_id'), f'课程描述物理身份错误：{code}')
         safe_path(item['metadata_path'])
@@ -188,6 +270,8 @@ def validate(root, *, stores=None):
     for raw in ms.items(manifest['curriculum_plans'], 'array'):
         item = ms.expand(raw)
         pid = item['plan_id']
+        if classified:
+            validate_plan_traits(item)
         require(pid and pid not in plans, '教学计划身份缺失或重复')
         safe_path(item['metadata_path'])
         plans.add(pid)
@@ -265,7 +349,7 @@ def main():
     parser.add_argument('--root', type=Path, default=Path.cwd())
     args = parser.parse_args()
     try:
-        print(json.dumps(validate(args.root), ensure_ascii=False))
+        print(json.dumps(validate(args.root, require_classification=True), ensure_ascii=False))
         return 0
     except (Invalid, OSError, ValueError, KeyError, TypeError) as error:
         print(f'校验失败：{error}', file=sys.stderr)

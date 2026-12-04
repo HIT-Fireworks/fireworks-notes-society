@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { courseAttributeHints, shortCourseAttributeNames } from "../course-attributes";
+import { shortCourseAttributeNames } from "../course-attributes";
 
 // The slot is the original h1/h2/h4. Attributes are its siblings, not part of the name.
-const props = defineProps<{ labels?: readonly string[] }>();
+const props = defineProps<{ labels?: readonly string[]; hints?: Readonly<Record<string, string>> }>();
 // A cached directory pack can outlive the client that produced its labels.
 const names = computed(() => shortCourseAttributeNames(props.labels));
 </script>
@@ -11,7 +11,7 @@ const names = computed(() => shortCourseAttributeNames(props.labels));
 <template>
   <div v-if="names" class="course-name-line">
     <slot />
-    <span v-for="name in names" :key="name" class="course-attribute" :title="courseAttributeHints[name]">{{ name }}</span>
+    <span v-for="name in names" :key="name" class="course-attribute" :title="hints?.[name]">{{ name }}</span>
   </div>
   <slot v-else />
 </template>

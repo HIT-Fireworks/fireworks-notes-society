@@ -26,6 +26,7 @@ INPUTS = {
     "repository-file-routes.v4.json": "config/repository-file-routes.v4.json",
 }
 PROVENANCE = "data/registry-source.v1.json"
+CLASSIFICATION_REPORT = "classification-drift-report.json"
 PAGE_SCOPES = (
     "config/resource-page-repositories.v1.json",
     "config/resource-page-scopes.v1.json",
@@ -122,18 +123,48 @@ def root_contents(registry_root: Path, commit: str) -> dict[str, bytes]:
     return contents
 
 
+def pinned_classification_report(registry_root: Path, commit: str) -> dict[str, Any]:
+    oid = pinned_blobs(registry_root, commit, [CLASSIFICATION_REPORT])[CLASSIFICATION_REPORT]
+    size = int(git(registry_root, "cat-file", "-s", oid))
+    validation.require(size <= 8 * 1024 * 1024, "classification drift report 超限")
+    # The report is validation-only: sparse checkouts need not materialize it,
+    # and mutable checkout bytes must never approve a different pinned report.
+    report = validation.parse(git(registry_root, "cat-file", "blob", oid))
+    validation.require(isinstance(report, dict), "classification drift report 必须为对象")
+    return report
+
+
+class _SnapshotStore(validation.Store):
+    def __init__(self, path: Path, registry_root: Path):
+        self.registry_root = registry_root
+        super().__init__(path)
+
+    def read_bytes(self, path: Path) -> bytes:
+        if path.exists():
+            return super().read_bytes(path)
+        source = self.registry_root / path.relative_to(self.parent)
+        validation.require(not source.parent.is_symlink(), f"分片目录不得为链接：{source.parent}")
+        content = super().read_bytes(source)
+        # Capture each referenced shard once, without sharing a mutable inode.
+        # Store verifies these bytes; pin checking and publication use this copy.
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        return content
+
+
 def verify_pinned_shards(registry_root: Path, commit: str, stores: list) -> None:
-    paths = sorted({
-        dependency.relative_to(registry_root).as_posix()
+    dependencies = {
+        dependency.relative_to(store.parent).as_posix(): dependency
         for store in stores
         for dependency in store.dependencies - {store.path}
-    })
+    }
+    paths = sorted(dependencies)
     if not paths:
         return
     pinned = pinned_blobs(registry_root, commit, paths)
     # A valid on-disk content hash is insufficient if the dependency is missing
     # or has different bytes in Git: that commit would fail on a fresh checkout.
-    actual = git(registry_root, "hash-object", "--no-filters", "--", *paths).decode().splitlines()
+    actual = git(registry_root, "hash-object", "--no-filters", "--", *[str(dependencies[name]) for name in paths]).decode().splitlines()
     for name, oid in zip(paths, actual):
         validation.require(oid == pinned[name], f"Registry 分片与 commit 不一致：{name}")
 
@@ -174,9 +205,18 @@ def sync_snapshot(root: Path, registry_root: Path, ref: str) -> dict[str, Any]:
     commit = resolve_commit(registry_root, ref)
     validation.require(resolve_commit(registry_root, "HEAD") == commit, "Registry checkout HEAD 与请求的 ref 不符")
     contents = root_contents(registry_root, commit)
-    stores = [validation.Store(registry_root / name) for name in INPUTS]
-    result = validation.validate(registry_root, stores=stores)
-    verify_pinned_shards(registry_root, commit, stores)
+    report = pinned_classification_report(registry_root, commit)
+    with tempfile.TemporaryDirectory(prefix="site-registry-input-") as temporary:
+        snapshot_root = Path(temporary)
+        for name, content in contents.items():
+            (snapshot_root / name).write_bytes(content)
+        stores = [_SnapshotStore(snapshot_root / name, registry_root) for name in INPUTS]
+        result = validation.validate(snapshot_root, stores=stores, require_classification=True, classification_report=report)
+        verify_pinned_shards(registry_root, commit, stores)
+        return _publish_snapshot(root, snapshot_root, commit, contents, stores, result)
+
+
+def _publish_snapshot(root: Path, snapshot_root: Path, commit: str, contents: dict[str, bytes], stores: list, result: dict) -> dict[str, Any]:
     topology = stores[1].object()
     generation = topology.get("generation")
     validation.require(type(generation) is int and generation > 0, "Registry generation 无效")
@@ -210,7 +250,7 @@ def sync_snapshot(root: Path, registry_root: Path, ref: str) -> dict[str, Any]:
     before_scopes = {name: existing_bytes(root / name) for name in PAGE_SCOPES}
 
     # The helper must see the old manifest to resolve retired repository scopes.
-    sync_page_scopes(root, registry_root)
+    sync_page_scopes(root, snapshot_root)
     changed = [name for name, before in before_scopes.items() if existing_bytes(root / name) != before]
     for target, source in sorted(copies.items()):
         target.parent.mkdir(parents=True, exist_ok=True)

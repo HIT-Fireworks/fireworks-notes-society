@@ -13,13 +13,27 @@ const chemistryCode = "22CC22010C", sharedCode = "22AD16001";
 const jointCode = "13SD11200800", tradeCode = "EM32909";
 const orderedCode = "COOP-ORDER";
 const semester = "第一学年秋季";
+// Synthetic v1 Registry publication. The plans deliberately do not explain
+// the full course projection: a site-side inference would fail these tests.
+const badgeLabels = new Map<string, string[]>([
+  [minorCode, ["仅辅修"]], [ordinaryCode, []], [jointCode, ["共用", "必修"]],
+  [chemistryCode, ["中外合作"]], [sharedCode, []], [tradeCode, []],
+  [orderedCode, ["共用", "中外合作", "研讨", "实验"]],
+]);
+const fixtureHint = (code: string, label: string) => label === "必修" ? null : `测试 Registry 对 ${code} 的${label}说明`;
+const unknownTrait = { value: null, status: "unknown", rule_id: null, scope: {}, evidence_refs: [] };
 const model = buildCourseCatalog({
+  classification: { schema_version: 1, input_digest: "a".repeat(64), ruleset_digest: "b".repeat(64), generator_version: "synthetic-v1", taxonomy_version: "synthetic-v1", gate: { status: "pass", reasons: [], approval_refs: [] } },
   curriculum_plans: [
     { plan_id: "physics-minor", major_name: "应用物理学", program_type: "辅修", school_name: "物理学院", department_code: "32" },
     { plan_id: "physics", major_name: "应用物理学", program_type: "本", school_name: "物理学院", department_code: "32" },
     { plan_id: "chemistry-coop", major_name: "化学(中外合作)", program_type: "本", school_name: "化工与化学学院", department_code: "25" },
     { plan_id: "trade", major_name: "国际经济与贸易", program_type: "本", school_name: "经济与管理学院", department_code: "07" },
-  ].map((plan) => ({ ...plan, plan_version: "2022版" })),
+  ].map((plan) => ({ ...plan, plan_version: "2022版", plan_traits: {
+    program_kind: { ...unknownTrait, status: "inferred", value: "synthetic-program", rule_id: "fixture", evidence_refs: [plan.plan_id] },
+    degree_path: unknownTrait, cooperation: unknownTrait, student_population: unknownTrait,
+    special_tracks: unknownTrait, teaching_languages: unknownTrait, contexts: [], organization_context: {},
+  } })),
   curriculum_records: [
     [minorCode, "光学", "physics-minor", "curriculum-main"],
     [ordinaryCode, "光学", "physics", "curriculum-main"],
@@ -37,15 +51,10 @@ const model = buildCourseCatalog({
     record_id: `${source_plan}:${source_section}:${course_code}`,
     recommended_year_semester: semester,
   })),
-  course_descriptors: [], repositories: [],
-}, {
-  schemaVersion: 1,
-  byCourseCode: {
-    [jointCode]: ["必修"],
-    [tradeCode]: ["中外合作", "中外合作"],
-    [sharedCode]: ["中外合作"],
-    [orderedCode]: ["研讨", "中外合作", "共用", "研讨", "实验"],
-  },
+  course_descriptors: [...badgeLabels].map(([course_code, labels]) => ({ course_code, course_attributes: {
+    display_badges: labels.map((label, order) => ({ id: `synthetic.${order}`, label, order, hint: fixtureHint(course_code, label), evidence_refs: [course_code] })),
+  } })),
+  repositories: [],
 });
 const delivery = buildCourseCatalogDelivery(model.index);
 const detail = { plans: model.detailPlans, courses: Object.fromEntries(model.details) };
@@ -60,7 +69,9 @@ afterEach(() => vi.restoreAllMocks());
 describe("课程属性与教务课名分开呈现", () => {
   it("旧目录里的长文案不渲染也不截断，说明只在标题提示里", async () => {
     const line = mount(CourseNameLine, {
-      props: { labels: ["普通与双学位/辅修共用", "共用", "中外合作", "必修", "共用", "中外合作"] },
+      props: { labels: ["普通与双学位/辅修共用", "共用", "中外合作", "必修", "共用", "中外合作"], hints: {
+        共用: "来自 Registry 的合设栏目提示", 中外合作: "来自 Registry 的中外合作提示",
+      } },
       slots: { default: "<h1>光学(双语)</h1>" },
     });
     try {
@@ -141,6 +152,10 @@ describe("课程属性与教务课名分开呈现", () => {
       if (!labels.length) {
         for (const node of [card, ...rows, heading]) expect(node.find(".course-name-line").exists()).toBe(false);
       }
+      expect(directoryBadges.map((badge) => badge.title)).toEqual(labels.map((label) => fixtureHint(code, label) ?? undefined));
+      // Plan evidence describes this plan, never an additional badge on its courses.
+      expect(page.get(".selected-plan-heading [title]").attributes("title")).toContain("推断");
+      expect(coursePage.get('td[data-label="专业"]').attributes("title")).toContain("推断");
     } finally { page.unmount(); coursePage.unmount(); }
   });
 });

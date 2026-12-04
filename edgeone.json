@@ -16,6 +16,10 @@
       ]
     },
     {
+      "source": "/course-catalog.json",
+      "headers": [{ "key": "Cache-Control", "value": "public, no-cache" }]
+    },
+    {
       "source": "/campus-verify.json",
       "headers": [{ "key": "Cache-Control", "value": "public, max-age=300, must-revalidate" }]
     },
