@@ -173,17 +173,43 @@ class SiteRegistrySyncTest(unittest.TestCase):
         return {path.relative_to(self.site).as_posix(): path.read_bytes()
                 for path in self.site.rglob("*") if path.is_file()}
 
+    def test_prunes_only_retired_shards_after_successful_publication(self):
+        sync.sync_snapshot(self.site, self.registry, self.commit_sha)
+        directory = self.site / "data/.fireworks-json"
+        retired = shard(self.site / "data", ["retired"])['parts'][0]['sha256']
+        stale = directory / f"{retired}.json"
+        note = directory / "notes.json"
+        note.write_text("[]")
+        unrelated = directory / ("a" * 64 + ".json")
+        unrelated.write_text("not a snapshot")
+        link = directory / ("b" * 64 + ".json")
+        link.symlink_to(note)
+
+        result = sync.sync_snapshot(self.site, self.registry, self.commit_sha)
+        self.assertEqual(result["changedPaths"], [stale.relative_to(self.site).as_posix()])
+        self.assertFalse(stale.exists())
+        self.assertEqual(note.read_text(), "[]")
+        self.assertEqual(unrelated.read_text(), "not a snapshot")
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(sync.validation.validate(self.site)["valid"])
+        self.assertFalse(sync.sync_snapshot(self.site, self.registry, self.commit_sha)["changed"])
+
     def test_imports_complete_nested_snapshot_before_replacing_bindings_and_is_stable(self):
         old_manifest = (self.site / sync.INPUTS["repository-manifest.json"]).read_bytes()
+        retired = json.loads(old_manifest)["course_descriptors"]["parts"][0]["sha256"]
+        old_shard = self.site / "data/.fireworks-json" / f"{retired}.json"
 
         def scopes(root, registry_root):
             self.assertEqual((root / sync.INPUTS["repository-manifest.json"]).read_bytes(), old_manifest)
+            self.assertTrue(old_shard.is_file())
             for name in sync.PAGE_SCOPES:
                 (root / name).write_bytes(encode({"course": "C001", "repo": "COURSE-B"}))
 
         with patch.object(sync, "sync_page_scopes", side_effect=scopes):
             result = sync.sync_snapshot(self.site, self.registry, self.commit_sha)
         self.assertTrue(result["changed"])
+        self.assertFalse(old_shard.exists())
+        self.assertIn(old_shard.relative_to(self.site).as_posix(), result["changedPaths"])
         self.assertEqual(result["source"]["commit"], self.commit_sha)
         self.assertEqual(result["source"]["generation"], 7)
         for source, target in sync.INPUTS.items():

@@ -234,13 +234,16 @@ def _publish_snapshot(root: Path, snapshot_root: Path, commit: str, contents: di
     # Validate all destination collisions before the scope helper can write.
     # Each root resolves its own sibling .fireworks-json, including config roots.
     copies: dict[Path, Path] = {}
+    live_shards: dict[Path, set[Path]] = {}
     for store, target_name in zip(stores, INPUTS.values()):
         target_parent = root / Path(target_name).parent
         for directory in (target_parent, target_parent / ".fireworks-json"):
             validation.require(not directory.is_symlink(), f"目标目录不得为链接：{directory}")
         existing_bytes(root / target_name)
+        live = live_shards.setdefault(target_parent / ".fireworks-json", set())
         for source in store.dependencies - {store.path}:
             target = target_parent / source.relative_to(store.parent)
+            live.add(target)
             validation.require(not target.is_symlink(), f"目标分片不得为链接：{target}")
             if target.exists():
                 validation.require(target.is_file() and filecmp.cmp(source, target, shallow=False), f"内容寻址分片冲突：{target}")
@@ -271,6 +274,19 @@ def _publish_snapshot(root: Path, snapshot_root: Path, commit: str, contents: di
     encoded = (json.dumps(provenance, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
     if save(root / PROVENANCE, encoded):
         changed.append(PROVENANCE)
+    # The old roots must remain readable until all new roots have been published.
+    # Topology and routes share a shard directory; keep their combined closure.
+    for directory, live in live_shards.items():
+        for path in directory.glob("*.json"):
+            if path in live or not re.fullmatch(r"[0-9a-f]{64}", path.stem):
+                continue
+            if path.is_symlink() or not path.is_file():
+                continue
+            with path.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != path.stem:
+                    continue
+            path.unlink()
+            changed.append(path.relative_to(root).as_posix())
     return {"changed": bool(changed), "changedPaths": sorted(changed), "source": provenance, "validation": result}
 
 
