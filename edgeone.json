@@ -3,6 +3,9 @@
   "installCommand": "bun install --frozen-lockfile",
   "outputDirectory": ".vitepress/dist",
   "nodeVersion": "22.11.0",
+  "redirects": [
+    { "source": "/courses/:code/", "destination": "/courses/:code", "statusCode": 308 }
+  ],
   "headers": [
     {
       "source": "/*",
@@ -28,7 +31,7 @@
       "headers": [{ "key": "Cache-Control", "value": "public, max-age=60, s-maxage=600" }]
     },
     {
-      "source": "/resource-tree/*",
+      "source": "/resource-tree/v1/*",
       "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, s-maxage=31536000, immutable" }]
     },
     {
