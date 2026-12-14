@@ -9,12 +9,14 @@ import Select from "primevue/select";
 import type {
   CourseCatalogCourse,
   CourseCatalogOccurrence,
+  CourseCatalogPlan,
   CoursePlanSourceKind,
 } from "../course-catalog";
 
 import type { CourseCatalogDirectory } from "../course-catalog-delivery";
 import { loadCoursePlan } from "../course-catalog-client";
-import { programKindHint } from "../plan-trait-display";
+import { hasPlanTrack, planTracks, programKindHint, type PlanTrack } from "../plan-trait-display";
+import PlanTrackBadges from "./PlanTrackBadges.vue";
 import CourseNameLine from "./CourseNameLine.vue";
 
 const { catalog } = defineProps<{ catalog: CourseCatalogDirectory }>();
@@ -44,8 +46,9 @@ const selectedSource = ref<CoursePlanSourceKind>(
   availableSources[0]?.value ?? "curriculum",
 );
 const selectedPlanIdentity = ref("");
-const selectedDepartment = ref("");
-const selectedPlanId = ref("");
+const selectedTrack = ref<PlanTrack | "">("");
+const selectedDepartment = ref<string | null>(null);
+const selectedPlanId = ref<string | null>(null);
 const selectedTerm = ref("all");
 const keyword = ref("");
 const offeringCollege = ref("");
@@ -113,11 +116,22 @@ const scopedPlans = computed(() =>
     return identity === selectedPlanIdentity.value;
   }),
 );
+const trackOptions = computed(() =>
+  planTracks.map((track) => ({
+    ...track,
+    plans: scopedPlans.value.filter((plan) => hasPlanTrack(plan.planTraits, track.value)),
+  })),
+);
+const activeTrack = computed(() =>
+  trackOptions.value.find((track) => track.value === selectedTrack.value),
+);
+const filteredPlans = computed(() => activeTrack.value?.plans ?? scopedPlans.value);
+const departmentValue = (plan: CourseCatalogPlan) => `${plan.departmentCode}\0${plan.school}`;
 const schoolSelectOptions = computed(() =>
   Array.from(
     new Map(
-      scopedPlans.value.map((plan) => {
-        const value = `${plan.departmentCode}\0${plan.school}`;
+      filteredPlans.value.map((plan) => {
+        const value = departmentValue(plan);
         const label = [plan.school || "培养学院未标注", plan.departmentCode]
           .filter(Boolean)
           .join(" · ");
@@ -127,10 +141,11 @@ const schoolSelectOptions = computed(() =>
   ).sort((a, b) => a.label.localeCompare(b.label, "zh-CN")),
 );
 const majorOptions = computed(() =>
-  scopedPlans.value
-    .filter(
-      (plan) =>
-        `${plan.departmentCode}\0${plan.school}` === selectedDepartment.value,
+  filteredPlans.value
+    .filter((plan) =>
+      selectedDepartment.value
+        ? departmentValue(plan) === selectedDepartment.value
+        : Boolean(selectedTrack.value),
     )
     .sort(
       (a, b) =>
@@ -150,11 +165,18 @@ const majorSelectOptions = computed(() =>
       .filter(Boolean)
       .join(" · "),
     value: plan.id,
+    plan,
   })),
 );
 const selectedPlan = computed(() =>
-  catalog.plans.find((plan) => plan.id === selectedPlanId.value),
+  selectedDepartment.value
+    ? majorOptions.value.find((plan) => plan.id === selectedPlanId.value)
+    : undefined,
 );
+function selectPlan(plan: CourseCatalogPlan) {
+  selectedDepartment.value = departmentValue(plan);
+  selectedPlanId.value = plan.id;
+}
 const planGroups = computed(() => {
   const plan = selectedPlan.value;
   if (!plan) return [];
@@ -238,18 +260,18 @@ const clearSearch = () => {
 
 watch(selectedSource, () => {
   selectedPlanIdentity.value = identityOptions.value[0]?.value ?? "";
-  selectedDepartment.value = "";
-  selectedPlanId.value = "";
-  selectedTerm.value = "all";
 });
-watch(selectedPlanIdentity, () => {
-  selectedDepartment.value = "";
-  selectedPlanId.value = "";
-  selectedTerm.value = "all";
+watch([selectedSource, selectedPlanIdentity], () => {
+  selectedDepartment.value = null;
+  selectedPlanId.value = null;
 });
-watch(selectedDepartment, () => {
-  selectedPlanId.value = "";
-  selectedTerm.value = "all";
+watch(selectedTrack, () => {
+  if (!schoolSelectOptions.value.some((option) => option.value === selectedDepartment.value)) {
+    selectedDepartment.value = null;
+  }
+});
+watch(majorOptions, () => {
+  if (!selectedPlan.value) selectedPlanId.value = null;
 });
 watch([selectedPlanId, planReload], async ([planId], _previous, onCleanup) => {
   selectedTerm.value = "all";
@@ -594,12 +616,24 @@ const searchTermOptions = computed(() =>
       role="tabpanel"
       aria-labelledby="course-mode-plan"
     >
-      <div class="plan-guide">
-        <i class="pi pi-sitemap" aria-hidden="true" />
-        <div>
-          <strong>从教学计划进入</strong>
-          <span>选择来源、版本或年级、学院和专业后，按学期查看课程安排。</span>
-        </div>
+      <div class="plan-filters" role="group" aria-label="专项计划筛选">
+        <strong>专项计划</strong>
+        <button
+          v-for="track in trackOptions"
+          :key="track.value"
+          type="button"
+          class="filter-toggle"
+          :aria-pressed="selectedTrack === track.value"
+          @click="selectedTrack = selectedTrack === track.value ? '' : track.value"
+        >
+          {{ track.label }}<span class="filter-count">{{ track.plans.length }}</span>
+        </button>
+        <button v-if="selectedTrack" type="button" class="text-button" @click="selectedTrack = ''">
+          清除筛选
+        </button>
+        <span class="plan-scope" role="status">
+          {{ selectedSource === "execution" ? "当前年级" : "当前版本" }} · {{ filteredPlans.length }} 份计划
+        </span>
       </div>
       <div class="plan-picker">
         <label>
@@ -607,6 +641,7 @@ const searchTermOptions = computed(() =>
           <Select
             v-model="selectedSource"
             :options="availableSources"
+            :disabled="!availableSources.length"
             option-label="label"
             option-value="value"
             aria-label="计划来源"
@@ -620,6 +655,7 @@ const searchTermOptions = computed(() =>
           <Select
             v-model="selectedPlanIdentity"
             :options="identityOptions"
+            :disabled="!identityOptions.length"
             option-label="label"
             option-value="value"
             :aria-label="
@@ -633,6 +669,9 @@ const searchTermOptions = computed(() =>
           <Select
             v-model="selectedDepartment"
             :options="schoolSelectOptions"
+            :disabled="!schoolSelectOptions.length"
+            show-clear
+            reset-filter-on-hide
             option-label="label"
             option-value="value"
             aria-label="计划培养学院"
@@ -652,21 +691,30 @@ const searchTermOptions = computed(() =>
             :placeholder="selectedDepartment ? '选择专业' : '请先选择学院'"
             :disabled="!selectedDepartment"
             filter
+            show-clear
+            reset-filter-on-hide
+            :overlay-style="{ maxWidth: 'calc(100vw - 32px)' }"
             fluid
-          />
+          >
+            <template #option="{ option }">
+              <span class="plan-name">
+                <PlanTrackBadges :traits="option.plan.planTraits" />
+                {{ option.label }}
+              </span>
+            </template>
+          </Select>
         </label>
       </div>
 
       <template v-if="selectedPlan">
         <div class="selected-plan-heading">
           <div>
-            <h2>
-              {{
-                selectedPlan.majorFullName ||
-                selectedPlan.majorName ||
-                "专业名称未标注"
-              }}
-            </h2>
+            <div class="plan-name">
+              <h2>
+                {{ selectedPlan.majorFullName || selectedPlan.majorName || "专业名称未标注" }}
+              </h2>
+              <PlanTrackBadges :traits="selectedPlan.planTraits" />
+            </div>
             <p>
               {{ selectedPlan.school }} ·
               <span class="course-code">{{ selectedPlan.majorCode }}</span>
@@ -687,6 +735,7 @@ const searchTermOptions = computed(() =>
             <span>显示学期</span>
             <Select
               v-model="selectedTerm"
+              :disabled="!selectedPlan.terms.length"
               :options="[
                 { label: '全部学期', value: 'all' },
                 ...selectedPlan.terms.map((term) => ({
@@ -825,6 +874,25 @@ const searchTermOptions = computed(() =>
           </div>
         </div>
       </template>
+      <div v-else-if="!filteredPlans.length" class="empty-state" role="status">
+        <strong v-if="activeTrack">当前范围没有符合条件的{{ activeTrack.label }}计划</strong>
+        <strong v-else>暂无教学计划</strong>
+        <p v-if="activeTrack">
+          请切换计划来源或{{ selectedSource === "execution" ? "入学年级" : "方案版本" }}，或清除筛选。
+        </p>
+      </div>
+      <ul v-else-if="activeTrack" class="plan-results" aria-label="匹配的教学计划">
+        <li v-for="plan in majorOptions" :key="plan.id">
+          <button type="button" class="plan-result" @click="selectPlan(plan)">
+            <span class="plan-name">
+              <PlanTrackBadges :traits="plan.planTraits" />
+              {{ plan.majorFullName || plan.majorName || "专业名称未标注" }}
+            </span>
+            <span class="plan-note">{{ [plan.school, plan.programType, plan.majorCode].filter(Boolean).join(" · ") }}</span>
+            <i class="pi pi-angle-right" aria-hidden="true" />
+          </button>
+        </li>
+      </ul>
       <div v-else class="empty-state">
         <strong>{{
           selectedDepartment ? "选择专业，查看课程安排" : "从学院和专业开始"
@@ -929,6 +997,7 @@ const searchTermOptions = computed(() =>
   font-weight: 600;
 }
 .mode-tab:focus-visible,
+.plan-result:focus-visible,
 .filter-toggle:focus-visible,
 .text-button:focus-visible,
 .course-card:focus-visible {
@@ -939,8 +1008,9 @@ const searchTermOptions = computed(() =>
 .catalog-view {
   min-width: 0;
 }
-.plan-guide {
+.plan-filters {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   align-items: center;
   margin-bottom: 18px;
@@ -948,24 +1018,23 @@ const searchTermOptions = computed(() =>
   border-left: 3px solid var(--vp-c-brand-1);
   background: var(--vp-c-bg-soft);
 }
-.plan-guide > i {
-  color: var(--vp-c-brand-1);
-  font-size: 16px;
-}
-.plan-guide > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  align-items: baseline;
-}
-.plan-guide strong {
-  color: var(--vp-c-text-1);
+.plan-filters strong {
   font-size: 13px;
   font-weight: 600;
 }
-.plan-guide span {
+.plan-filters .filter-toggle {
+  background: var(--vp-c-bg);
+}
+.plan-filters .filter-toggle[aria-pressed="true"] {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+  font-weight: 600;
+}
+.plan-scope {
+  margin-left: auto;
   color: var(--vp-c-text-2);
-  font-size: 12px;
+  font-size: 13px;
 }
 .search-toolbar {
   display: flex;
@@ -1235,6 +1304,37 @@ label > span {
   padding-bottom: 24px;
   border-bottom: 1px solid var(--vp-c-divider);
 }
+.plan-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.plan-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.plan-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 12px;
+  width: 100%;
+  padding: 15px 10px;
+  border-bottom: 1px solid var(--vp-c-divider);
+  text-align: left;
+  font-size: 15px;
+}
+.plan-result:hover {
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-brand-1);
+}
+.plan-result > i {
+  color: var(--vp-c-text-2);
+}
 .selected-plan-heading {
   display: flex;
   justify-content: space-between;
@@ -1279,7 +1379,7 @@ label > span {
   color: var(--vp-c-text-3);
   font-size: 12px;
 }
-.plan-note {
+p.plan-note {
   padding: 24px 0;
 }
 .empty-state {
@@ -1367,9 +1467,43 @@ label > span {
     flex: 1;
     justify-content: center;
   }
-  .filter-grid,
+  .plan-filters {
+    gap: 8px;
+    padding: 10px;
+  }
+  .plan-filters .filter-toggle {
+    flex: 0 0 auto;
+  }
+  .plan-scope {
+    flex-basis: 100%;
+  }
   .plan-picker {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+  .plan-picker label:nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+  .plan-result {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .plan-result > i {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+  .filter-grid {
     grid-template-columns: 1fr;
+  }
+  @media (max-width: 360px) {
+    .plan-picker {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .plan-filters .text-button {
+      order: 1;
+    }
+    .plan-scope {
+      flex-basis: auto;
+      margin: 0 auto 0 0;
+    }
   }
   .result-heading,
   .list-footer {

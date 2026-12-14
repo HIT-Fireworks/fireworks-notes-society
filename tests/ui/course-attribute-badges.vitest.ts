@@ -22,6 +22,15 @@ const badgeLabels = new Map<string, string[]>([
 ]);
 const fixtureHint = (code: string, label: string) => label === "必修" ? null : `测试 Registry 对 ${code} 的${label}说明`;
 const unknownTrait = { value: null, status: "unknown", rule_id: null, scope: {}, evidence_refs: [] };
+const trackSamples: Record<string, { status: string; value: string[] | null }> = {
+  physics: { status: "confirmed", value: ["elite"] },
+  "physics-minor": { status: "inferred", value: ["elite"] },
+  "chemistry-coop": { status: "confirmed", value: ["strong_foundation"] },
+  trade: { status: "conflicted", value: ["strong_foundation"] },
+  both: { status: "confirmed", value: ["strong_foundation", "elite", "elite", "other"] },
+  other: { status: "confirmed", value: ["other"] },
+  missing: { status: "confirmed", value: null },
+};
 const model = buildCourseCatalog({
   classification: { schema_version: 1, input_digest: "a".repeat(64), ruleset_digest: "b".repeat(64), generator_version: "synthetic-v1", taxonomy_version: "synthetic-v1", gate: { status: "pass", reasons: [], approval_refs: [] } },
   curriculum_plans: [
@@ -29,10 +38,14 @@ const model = buildCourseCatalog({
     { plan_id: "physics", major_name: "应用物理学", program_type: "本", school_name: "物理学院", department_code: "32" },
     { plan_id: "chemistry-coop", major_name: "化学(中外合作)", program_type: "本", school_name: "化工与化学学院", department_code: "25" },
     { plan_id: "trade", major_name: "国际经济与贸易", program_type: "本", school_name: "经济与管理学院", department_code: "07" },
+    { plan_id: "both", source_kind: "execution", entry_cohort: "2026", school_name: "学院甲", major_name: "试验班" },
+    ...["other", "missing", "unknown"].map((plan_id) => ({
+      plan_id, source_kind: "execution", entry_cohort: "2025", school_name: "学院乙", major_name: "英才强基班",
+    })),
   ].map((plan) => ({ ...plan, plan_version: "2022版", plan_traits: {
     program_kind: { ...unknownTrait, status: "inferred", value: "synthetic-program", rule_id: "fixture", evidence_refs: [plan.plan_id] },
     degree_path: unknownTrait, cooperation: unknownTrait, student_population: unknownTrait,
-    special_tracks: unknownTrait, teaching_languages: unknownTrait, contexts: [], organization_context: {},
+    special_tracks: trackSamples[plan.plan_id] ?? unknownTrait, teaching_languages: unknownTrait, contexts: [], organization_context: {},
   } })),
   curriculum_records: [
     [minorCode, "光学", "physics-minor", "curriculum-main"],
@@ -60,11 +73,92 @@ const delivery = buildCourseCatalogDelivery(model.index);
 const detail = { plans: model.detailPlans, courses: Object.fromEntries(model.details) };
 const global = { plugins: [installPrimeVue] };
 const explorer = () => mount(CourseExplorer, { props: { catalog: delivery.directory }, global });
+type Explorer = ReturnType<typeof explorer>;
+const control = (page: Explorer, label: string) =>
+  page.findAllComponents({ name: "Select" }).find((item) => item.props("ariaLabel") === label)!;
+async function choose(page: Explorer, label: string, value: string | null) {
+  control(page, label).vm.$emit("update:modelValue", value);
+  await nextTick();
+}
+const trackButton = (page: Explorer, label: string) =>
+  page.findAll(".plan-filters button").find((button) => button.text().startsWith(label))!;
+function servePlans() {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => new Response(JSON.stringify(delivery.files.get(String(url)))));
+}
 const badgeContent = (node: Pick<DOMWrapper<Element>, "findAll">) => node.findAll(".course-attribute").map((badge) => ({
   label: badge.text(), title: badge.attributes("title"),
 }));
 
 afterEach(() => vi.restoreAllMocks());
+
+describe("专项计划按当前来源和版本或年级筛选", () => {
+  it("只列出已确认的计划，可直达专业；切换方向清除失效的学院、计划与学期", async () => {
+    const page = explorer();
+    servePlans();
+    try {
+      await page.get("#course-mode-plan").trigger("click");
+      await trackButton(page, "英才").trigger("click");
+      expect(page.findAll(".plan-result .plan-track").map((badge) => badge.text())).toEqual(["英才"]);
+      expect(control(page, "计划培养学院").props("options")).toEqual([{ value: "32\0物理学院", label: "物理学院 · 32" }]);
+      await page.get(".plan-result").trigger("click");
+      await flushPromises();
+      expect(control(page, "专业").props("modelValue")).toBe("physics");
+      expect(page.get(".selected-plan-heading .plan-track").text()).toBe("英才");
+      await choose(page, "显示学期", semester);
+      const shared = `#course-plan-panel a[href="/courses/${sharedCode}"]`;
+      expect(page.get(shared).get(".course-code").text()).toBe(sharedCode);
+      await trackButton(page, "强基").trigger("click");
+      expect(page.find(shared).exists()).toBe(false);
+      expect(page.find(".selected-plan-heading").exists()).toBe(false);
+      expect(page.findAll(".plan-result").map((row) => row.get(".plan-track").text())).toEqual(["强基"]);
+      expect(control(page, "专业").props("disabled")).toBe(true);
+      await page.get(".plan-result").trigger("click");
+      await flushPromises();
+      expect(control(page, "显示学期").props("modelValue")).toBe("all");
+      expect(page.get(shared).get("h4").text()).toBe("军事理论");
+      expect(page.get(".selected-plan-heading .plan-track").text()).toBe("强基");
+      await trackButton(page, "清除筛选").trigger("click");
+      expect(control(page, "计划培养学院").props("options")).toHaveLength(3);
+      expect(page.get(".selected-plan-heading .plan-track").text()).toBe("强基");
+      await page.get("#course-mode-search").trigger("click");
+      await page.get('input[aria-label="搜索课程名称或代码"]').setValue("强基");
+      expect(page.find("#course-search-panel .course-card").exists()).toBe(false);
+    } finally { page.unmount(); }
+  });
+
+  it("保留跨来源筛选，空计划可选；年级无匹配时可以恢复，不按名称或其他方向猜测", async () => {
+    const page = explorer();
+    servePlans();
+    try {
+      await page.get("#course-mode-plan").trigger("click");
+      await trackButton(page, "英才").trigger("click");
+      await choose(page, "计划来源", "execution");
+      expect(page.get(".plan-result").text()).toContain("试验班");
+      expect(page.findAll(".plan-result .plan-track").map((badge) => badge.text())).toEqual(["英才", "强基"]);
+      await page.get(".plan-result").trigger("click");
+      await flushPromises();
+      expect(page.get(".selected-plan-heading h2").text()).toBe("试验班");
+      expect(page.get("p.plan-note").text()).toContain("尚未返回课程安排");
+      expect(control(page, "显示学期").props("disabled")).toBe(true);
+      await choose(page, "入学年级", "2025");
+      expect(page.find(".selected-plan-heading").exists()).toBe(false);
+      expect(page.get("#course-plan-panel .empty-state").text()).toContain("没有符合条件的英才计划");
+      expect(control(page, "计划培养学院").props("disabled")).toBe(true);
+      await trackButton(page, "强基").trigger("click");
+      expect(page.get("#course-plan-panel .empty-state").text()).toContain("没有符合条件的强基计划");
+      await trackButton(page, "强基").trigger("click");
+      expect(control(page, "计划培养学院").props("disabled")).toBe(false);
+      await choose(page, "计划培养学院", "\0学院乙");
+      await choose(page, "专业", "other");
+      await flushPromises();
+      expect(page.get(".selected-plan-heading h2").text()).toBe("英才强基班");
+      expect(page.find(".selected-plan-heading .plan-track").exists()).toBe(false);
+      await choose(page, "计划来源", "curriculum");
+      expect(page.find(".selected-plan-heading").exists()).toBe(false);
+      expect(control(page, "方案版本").props("modelValue")).toBe("2022版");
+    } finally { page.unmount(); }
+  });
+});
 
 describe("课程属性与教务课名分开呈现", () => {
   it("旧目录里的长文案不渲染也不截断，说明只在标题提示里", async () => {
@@ -127,18 +221,11 @@ describe("课程属性与教务课名分开呈现", () => {
       const directoryBadges = badgeContent(card);
       expect(card.get("h2").text()).toBe(name);
       expect(directoryBadges.map((badge) => badge.label)).toEqual(labels);
-      const bundle = delivery.files.get(delivery.directory.planFiles[planId]);
-      vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify(bundle)));
+      servePlans();
       await page.get("#course-mode-plan").trigger("click");
-      const choose = async (label: string, value: string) => {
-        const control = page.findAllComponents({ name: "Select" }).find((item) => item.props("ariaLabel") === label);
-        expect(control).toBeDefined();
-        control!.vm.$emit("update:modelValue", value);
-        await nextTick();
-      };
       const plan = model.index.plans.find((item) => item.id === planId)!;
-      await choose("计划培养学院", `${plan.departmentCode}\0${plan.school}`);
-      await choose("专业", planId);
+      await choose(page, "计划培养学院", `${plan.departmentCode}\0${plan.school}`);
+      await choose(page, "专业", planId);
       await flushPromises();
       const rows = page.findAll(`#course-plan-panel a[href="/courses/${code}"]`);
       expect(rows.length).toBeGreaterThan(0);
@@ -154,6 +241,12 @@ describe("课程属性与教务课名分开呈现", () => {
       }
       expect(directoryBadges.map((badge) => badge.title)).toEqual(labels.map((label) => fixtureHint(code, label) ?? undefined));
       // Plan evidence describes this plan, never an additional badge on its courses.
+      for (const node of [card, ...rows, coursePage]) {
+        expect(node.find(".plan-track").exists()).toBe(false);
+        expect(node.text()).not.toMatch(/英才|强基/);
+      }
+      const planLabels = page.findAll(".selected-plan-heading .plan-track").map((badge) => badge.text());
+      expect(planLabels).toEqual(planId === "physics" ? ["英才"] : planId === "chemistry-coop" ? ["强基"] : []);
       expect(page.get(".selected-plan-heading [title]").attributes("title")).toContain("推断");
       expect(coursePage.get('td[data-label="专业"]').attributes("title")).toContain("推断");
     } finally { page.unmount(); coursePage.unmount(); }
