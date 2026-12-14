@@ -85,7 +85,7 @@ onMounted(async () => {
     if (kind === "pdf") {
       const reader = await import("pdfjs-dist");
       if (cancel.signal.aborted) return;
-      reader.GlobalWorkerOptions.workerSrc = "/assets/pdf.worker.min.mjs?v=18";
+      reader.GlobalWorkerOptions.workerSrc = "/assets/pdf.worker.min.js?v=18";
       task = reader.getDocument({ data: bytes, maxImageSize: 16_777_216 });
       pdf.value = await task.promise;
       if (cancel.signal.aborted) return;

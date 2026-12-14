@@ -104,7 +104,7 @@ export async function publishPreparedCourseCatalog(outDir: string, mpa: boolean)
     await cp(path.join(prepared.directory, "course-titles"), path.join(outDir, "course-titles"), { recursive: true });
     await cp(path.join(prepared.directory, "resource-tree"), path.join(outDir, "resource-tree"), { recursive: true });
     // Keep the mutable release manifest outside the versioned tree route.
-    await rename(path.join(outDir, "resource-tree/resource-build-meta.json"), path.join(outDir, "resource-build-meta.json"));
+    await rename(path.join(outDir, "resource-tree/resource-build-meta.json"), path.join(outDir, "site-release.json"));
     if (!mpa) await cp(path.join(prepared.directory, "course-details"), path.join(outDir, "course-details"), { recursive: true });
   } finally { delete buildState[buildStateKey]; await rm(prepared.directory, { recursive: true, force: true }); }
 }

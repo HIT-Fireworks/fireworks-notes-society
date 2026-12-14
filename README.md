@@ -119,7 +119,7 @@ bun run docs:build
 
 同步命令先取得固定 commit，校验版本、课程绑定、教学计划索引和递归分片，并核对同一提交的分类发布门禁与漂移报告。未通过或不支持的分类快照不得替换旧输入。同步在替换旧 manifest 前更新页面范围，再原样导入 manifest、topology、仓库路由及依赖分片。`config/resource-page-scopes.v1.json` 保存稳定范围，`config/resource-page-repositories.v1.json` 是当前仓库映射；二者与快照一起提交。
 
-`data/registry-source.v1.json` 记录实际 Registry commit、generation 与三个根输入的 SHA-256；相同输入重复同步不写入时间戳，也不重写未变化文件。构建缓存和公开构建信息携带该来源，避免相同仓库集合下的重新归仓被旧缓存掩盖。[线上构建信息](https://fireworks.jwyihao.top/resource-build-meta.json)中的 `siteCommit` 标明网站实际构建提交。离线复用已固定的 checkout 时可传入 `--registry-root <路径> --ref <完整 SHA>`。
+`data/registry-source.v1.json` 记录实际 Registry commit、generation 与三个根输入的 SHA-256；相同输入重复同步不写入时间戳，也不重写未变化文件。构建缓存和公开构建信息携带该来源，避免相同仓库集合下的重新归仓被旧缓存掩盖。[线上构建信息](https://fireworks.jwyihao.top/site-release.json)中的 `siteCommit` 标明网站实际构建提交。离线复用已固定的 checkout 时可传入 `--registry-root <路径> --ref <完整 SHA>`。
 
 每日任务先同步 Registry 和页面范围，再比较线上来源、网站 `siteCommit` 与资料仓 head。只要 Registry 输入变化、线上 Registry 来源或网站提交落后，或任一资料仓 head 未部署，就刷新并共同提交快照、页面范围、来源凭据和 Tree 缓存，由 EdgeOne 触发生产构建；已提交输入均无变化而线上仍落后时以空提交重试部署。仅修改手写页面或站点代码后的部署失败也会在每日任务中重试。
 

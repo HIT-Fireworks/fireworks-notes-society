@@ -61,7 +61,7 @@ async function fixture(t: TestContext) {
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     state.requests.push(url.pathname);
-    if (url.pathname === "/resource-build-meta.json") {
+    if (url.pathname === "/site-release.json") {
       return Response.json(state.built, { status: state.metadataStatus });
     }
     if (url.pathname === "/api/resource-events/status") {

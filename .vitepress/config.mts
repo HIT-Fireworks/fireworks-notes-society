@@ -48,7 +48,7 @@ export default ({ command }: ConfigEnv) => {
     },
     async buildEnd(siteConfig) {
       await publishPreparedCourseCatalog(siteConfig.outDir, siteConfig.mpa ?? false);
-      await copyFile(resolve("node_modules/pdfjs-dist/build/pdf.worker.min.mjs"), resolve(siteConfig.outDir, "assets/pdf.worker.min.mjs"));
+      await copyFile(resolve("node_modules/pdfjs-dist/build/pdf.worker.min.mjs"), resolve(siteConfig.outDir, "assets/pdf.worker.min.js"));
     },
     themeConfig: {
       sidebar: generateSidebar([

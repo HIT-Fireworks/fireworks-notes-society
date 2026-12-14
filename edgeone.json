@@ -4,7 +4,8 @@
   "outputDirectory": ".vitepress/dist",
   "nodeVersion": "22.11.0",
   "redirects": [
-    { "source": "/resource-tree/resource-build-meta.json", "destination": "/resource-build-meta.json", "statusCode": 308 },
+    { "source": "/resource-tree/resource-build-meta.json", "destination": "/site-release.json", "statusCode": 308 },
+    { "source": "/resource-build-meta.json", "destination": "/site-release.json", "statusCode": 308 },
     { "source": "/courses/:code/", "destination": "/courses/:code", "statusCode": 308 }
   ],
   "headers": [
@@ -36,7 +37,7 @@
       "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, s-maxage=31536000, immutable" }]
     },
     {
-      "source": "/resource-build-meta.json",
+      "source": "/site-release.json",
       "headers": [{ "key": "Cache-Control", "value": "public, no-cache" }]
     },
     {
