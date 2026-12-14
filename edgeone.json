@@ -1,7 +1,7 @@
 {
-  "buildCommand": "bun run docs:build && if [ -n \"$EO_PAGES_COMMIT_SHA\" ]; then rm -rf -- node_modules .vitepress/cache/edgeone-bun; fi",
-  "installCommand": "bun install --frozen-lockfile --cache-dir .vitepress/cache/edgeone-bun",
-  "outputDirectory": ".vitepress/dist",
+  "buildCommand": "bun run docs:build && mkdir -p .edgeone && test ! -e .edgeone/assets && mv .vitepress/dist .edgeone/assets",
+  "installCommand": "bun install --frozen-lockfile",
+  "outputDirectory": ".edgeone/assets",
   "nodeVersion": "22.11.0",
   "redirects": [
     { "source": "/resource-tree/resource-build-meta.json", "destination": "/site-release.json", "statusCode": 308 },
