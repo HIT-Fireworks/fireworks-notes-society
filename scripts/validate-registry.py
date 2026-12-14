@@ -15,6 +15,7 @@ GROUP_FIELDS = {'resource_groups', 'resource_group_id', 'member_resource_group_i
 FORBIDDEN_ROUTE_FIELDS = {"files", "course_code_routes", "repository_heads", "inventory_complete_repositories", "unresolved_repository_heads"}
 LEGACY_ALGORITHM_FIELDS = {"course_cluster_overrides", "source_course_cluster_overrides_sha256"}
 FORBIDDEN_SUMMARY_FIELDS = {"material_file_count", "material_bytes", "material_repository_count", "material_course_code_count"}
+RESOURCE_BINDING_FIELDS = {'repo_id', 'physical_repository_id', 'repo_type', 'attachment_repo_id'}
 
 
 class Invalid(ValueError):
@@ -250,22 +251,29 @@ def validate(root, *, stores=None, require_classification=False, classification_
             owners[code] = repo_id
     coded_routes = {}
     descriptors, descriptor_records = {}, {}
+    pending_resources = {}
     for raw in ms.items(manifest['course_descriptors'], 'array'):
         item = ms.expand(raw)
         reject_groups(item)
         code = item['course_code']
         if classified:
             validate_course_attributes(item)
-        require(code not in descriptors and owners.get(code) == item.get('repo_id'), f'课程描述归属错误：{code}')
-        require(item.get('physical_repository_id') == repos[owners[code]].get('physical_repository_id'), f'课程描述物理身份错误：{code}')
+        require(isinstance(code, str) and code.strip() and code not in descriptors, f'课程描述代码缺失或重复：{code}')
+        if item.get('resource_status') == 'pending_resources':
+            require(code not in owners and not RESOURCE_BINDING_FIELDS.intersection(item), f'待资源课程已绑定资料仓：{code}')
+            require(item.get('descriptor_id'), f'待资源课程描述身份缺失：{code}')
+            pending_resources[code] = item['descriptor_id']
+        else:
+            require(code in owners and owners[code] == item.get('repo_id'), f'课程描述归属错误：{code}')
+            require(item.get('physical_repository_id') == repos[owners[code]].get('physical_repository_id'), f'课程描述物理身份错误：{code}')
         safe_path(item['metadata_path'])
-        descriptors[code] = item['repo_id']
+        descriptors[code] = item.get('repo_id')
         ids = item.get('record_ids', [])
         require(len(ids) == len(set(ids)), f'课程描述重复记录：{code}')
         for rid in ids:
             require(rid not in descriptor_records, f'记录属于多个描述：{rid}')
             descriptor_records[rid] = code
-    require(set(descriptors) == set(owners), '课程描述与路由集合不同')
+    require(descriptors.keys() == owners.keys() | pending_resources.keys(), '课程描述与仓库成员、待资源课程集合不符')
     plans = set()
     for raw in ms.items(manifest['curriculum_plans'], 'array'):
         item = ms.expand(raw)
@@ -276,6 +284,8 @@ def validate(root, *, stores=None, require_classification=False, classification_
         safe_path(item['metadata_path'])
         plans.add(pid)
     record_plans, pending, coded = {}, set(), 0
+    schedule_count = 0
+    schedule_codes = set()
     for raw in ms.items(manifest['curriculum_records'], 'array'):
         item = ms.expand(raw)
         reject_groups(item)
@@ -283,15 +293,29 @@ def validate(root, *, stores=None, require_classification=False, classification_
         require(rid and rid not in record_plans and pid in plans, f'课程记录身份或计划引用错误：{rid}')
         safe_path(item['metadata_path'])
         record_plans[rid] = pid
-        if code:
-            require(owners.get(code) == item.get('repo_id') and code in owners, f'记录仓库归属错误：{rid}')
-            require(item.get('physical_repository_id') == repos[owners[code]].get('physical_repository_id'), f'记录物理身份错误：{rid}')
+        if item.get('record_kind') == 'schedule':
+            require(not code and not item.get('descriptor_id') and not item.get('resource_status') and
+                    not any(item.get(field) for field in RESOURCE_BINDING_FIELDS), f'校历日程错误绑定课程或资料仓：{rid}')
+            require(item.get('status') == item.get('identity_status') == 'schedule' and
+                    isinstance(item.get('course_name'), str) and item['course_name'].strip(), f'校历日程标记或名称无效：{rid}')
+            if item.get('source_course_code'):
+                schedule_codes.add(item['source_course_code'])
+            schedule_count += 1
+        elif code:
+            if code in pending_resources:
+                require(item.get('resource_status') == 'pending_resources' and item.get('descriptor_id') == pending_resources[code]
+                        and item.get('identity_status') == 'coded' and item.get('status') == 'pending-resources'
+                        and not RESOURCE_BINDING_FIELDS.intersection(item), f'待资源课程记录错误绑定：{rid}')
+            else:
+                require(item.get('resource_status') != 'pending_resources' and code in owners and owners[code] == item.get('repo_id'), f'记录仓库归属错误：{rid}')
+                require(item.get('physical_repository_id') == repos[owners[code]].get('physical_repository_id'), f'记录物理身份错误：{rid}')
             require(descriptor_records.pop(rid, None) == code, f'描述的记录索引不符：{rid}')
             coded += 1
         else:
-            require(not item.get('attachment_repo_id') and not item.get('physical_repository_id') and not item.get('descriptor_id'), f'无代码记录错误绑定资料仓：{rid}')
+            require(not item.get('descriptor_id') and not item.get('resource_status') and not any(item.get(field) for field in RESOURCE_BINDING_FIELDS), f'无代码记录错误绑定资料仓：{rid}')
             pending.add(rid)
     require(not descriptor_records, '课程描述引用不存在的记录')
+    require(schedule_codes.isdisjoint(descriptors), '校历日程原始编号不得作为课程代码')
     indexes = ms.object(manifest['curriculum_metadata_indexes'])
     indexed_records, indexed_plans = set(), set()
     for pid, raw in ms.items(indexes['by_plan'], 'object'):
@@ -319,6 +343,7 @@ def validate(root, *, stores=None, require_classification=False, classification_
         kind, key, repo = route["kind"], route["route_key"], route["repo_id"]
         require(kind in {"curriculum-course", "special-topic", "plan-record", "infrastructure"}, f"仓库路由类型无效：{kind}")
         require(isinstance(key, str) and key, f"仓库路由键无效：{key}")
+        require(key not in pending_resources and key not in schedule_codes, f'待资源课程或校历日程有仓库路由：{key}')
         require(repo in repos and route["physical_repository_id"] == repos[repo].get("physical_repository_id"), f"仓库路由目标无效：{key}")
         route_key = (kind, key)
         require(route_key not in repository_route_keys, f"仓库路由重复：{kind}/{key}")
@@ -330,7 +355,6 @@ def validate(root, *, stores=None, require_classification=False, classification_
         elif kind == "special-topic":
             require(repos[repo]["repo_type"] in {"shared", "competition"}, f"专题路由指向不可路由仓：{key}")
     require(set(coded_routes) == set(owners), "课程代码缺少仓库级路由")
-    require(set(descriptors) == set(coded_routes), "课程描述与仓库路由集合不同")
 
     expected = {
         "repository_count": len(repos),
@@ -341,7 +365,9 @@ def validate(root, *, stores=None, require_classification=False, classification_
     }
     for key, value in expected.items():
         require(manifest["summary"].get(key) == value, f"汇总不一致：{key}")
-    return {**expected, "coded_records": coded, "uncoded_records": len(pending), "repository_route_count": len(repository_route_keys), "verified_shards": sum(len(s.verified) for s in [ms, ts, fs]), "valid": True}
+    return {**expected, "coded_records": coded, "uncoded_records": len(pending), "schedule_records": schedule_count,
+            "pending_resources": len(pending_resources), "repository_route_count": len(repository_route_keys),
+            "verified_shards": sum(len(s.verified) for s in [ms, ts, fs]), "valid": True}
 
 
 def main():

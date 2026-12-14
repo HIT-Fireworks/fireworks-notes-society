@@ -396,4 +396,36 @@ describe("campus download gate in RepositoryResources", () => {
     expect(checks).toHaveLength(2);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it("勾目录再选文件不重复；检索后仅选当前结果且 ZIP 受校园网限制", async () => {
+    const folder = wrapper.get('input[aria-label="选择目录：课件"]');
+    await folder.setValue(true);
+    expect(wrapper.get('.batch').text()).toContain('已选 1 件');
+    expect((wrapper.get('input[aria-label^="选择文件：课件"]').element as HTMLInputElement).checked).toBe(true);
+    await wrapper.get('input[aria-label="搜索资料"]').setValue("作业");
+    await wrapper.get('.select-visible input').setValue(true);
+    expect(wrapper.get('.batch').text()).toContain('已选 2 件');
+    await wrapper.get('.select-visible input').setValue(false);
+    expect(wrapper.get('.batch').text()).toContain('已选 1 件');
+    await wrapper.get('.archive-download').trigger('click');
+    checks[0].resolve(0);
+    await settle();
+    expect(wrapper.get('.batch').text()).toContain('校园 VPN');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expectNoDownloadHrefs();
+  });
+
+  it("预览在授权前不请求正文；切换网络时取消，保留搜索词", async () => {
+    const search = wrapper.get('input[aria-label="搜索资料"]');
+    await search.setValue('课件');
+    await wrapper.get('button[aria-label="预览资料"]').trigger('click');
+    expect(wrapper.get('[role=dialog]').attributes('aria-label')).toBe('预览资料');
+    expect(fetchMock).not.toHaveBeenCalled();
+    await invalidateNetwork();
+    checks[0].resolve(Date.now() + 30000);
+    await settle();
+    expect((search.element as HTMLInputElement).value).toBe('课件');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expectNoDownloadHrefs();
+  });
 });

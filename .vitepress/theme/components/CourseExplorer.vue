@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from "vue";
+import { consumeArrival, detailHref as courseLink, fromCatalog } from "../course-location";
+import { compareCredit, emptyFacets, facetChoices, matchesOffering } from "../course-filters";
+import { searchCourses } from "../course-search";
+import RelatedTitles from "./RelatedTitles.vue";
+import type { SearchOptions } from "../search/search-engine";
+import CourseFacets from "./CourseFacets.vue";
 import Message from "primevue/message";
 import Button from "primevue/button";
 import IconField from "primevue/iconfield";
@@ -13,7 +19,7 @@ import type {
   CoursePlanSourceKind,
 } from "../course-catalog";
 
-import type { CourseCatalogDirectory } from "../course-catalog-delivery";
+import type { CourseCatalogDirectory, CoursePlanRecords } from "../course-catalog-delivery";
 import { loadCoursePlan } from "../course-catalog-client";
 import { hasPlanTrack, planTracks, programKindHint, type PlanTrack } from "../plan-trait-display";
 import PlanTrackBadges from "./PlanTrackBadges.vue";
@@ -29,8 +35,8 @@ interface PlanCourseEntry {
   occurrence: CourseCatalogOccurrence;
 }
 const sourceOptions = [
-  { label: "培养方案", value: "curriculum" },
   { label: "执行教学计划", value: "execution" },
+  { label: "培养方案", value: "curriculum" },
 ] satisfies Array<{ label: string; value: CoursePlanSourceKind }>;
 const materialOptions = [
   { label: "全部课程", value: "all" },
@@ -57,10 +63,20 @@ const searchTerm = ref("");
 const materialFilter = ref<MaterialFilter>("all");
 const filtersOpen = ref(false);
 const resultLimit = ref(48);
-const planRecords = ref<CourseCatalogOccurrence[]>([]);
+const planRecords = shallowRef<CoursePlanRecords>();
 const planLoading = ref(false);
 const planError = ref("");
 const planReload = ref(0);
+const facets = ref(emptyFacets());
+const planFacets = ref(emptyFacets());
+const choices = computed(() => facetChoices(catalog.filterRows));
+const planFiltersOpen = ref(false);
+const planColleges = computed(() => Array.from(new Set(
+  planRecords.value?.occurrences.flatMap((item) => item.offeringCollege ? [item.offeringCollege] : []),
+)));
+const filtersActive = computed(() => Object.values(planFacets.value).some((v) => v && v !== "relevance"));
+let restoring = false;
+let restoreY: number | undefined;
 
 function navigateModes(event: KeyboardEvent) {
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -126,6 +142,18 @@ const activeTrack = computed(() =>
   trackOptions.value.find((track) => track.value === selectedTrack.value),
 );
 const filteredPlans = computed(() => activeTrack.value?.plans ?? scopedPlans.value);
+const alternative = computed(() => {
+  const track = selectedTrack.value;
+  if (!track || filteredPlans.value.length) return;
+  for (const cohort of catalog.entryCohorts) {
+    const count = catalog.plans.filter((plan) => plan.entryCohort === cohort && plan.sourceKind === "execution" && hasPlanTrack(plan.planTraits, track)).length;
+    if (count) return { cohort, count };
+  }
+});
+function switchToExecution(cohort: string) {
+  selectedSource.value = "execution";
+  selectedPlanIdentity.value = cohort;
+}
 const departmentValue = (plan: CourseCatalogPlan) => `${plan.departmentCode}\0${plan.school}`;
 const schoolSelectOptions = computed(() =>
   Array.from(
@@ -179,67 +207,51 @@ function selectPlan(plan: CourseCatalogPlan) {
 }
 const planGroups = computed(() => {
   const plan = selectedPlan.value;
-  if (!plan) return [];
+  const records = planRecords.value;
+  if (!plan || !records) return [];
   const requestedTerms =
     selectedTerm.value === "all" ? plan.terms : [selectedTerm.value];
   return requestedTerms
     .map((term) => {
-      const courses = planRecords.value
-        .filter((occurrence) => occurrence.term === term)
+      const courses = records.occurrences
+        .filter((occurrence) => occurrence.term === term && matchesOffering(occurrence, planFacets.value))
         .flatMap((occurrence): PlanCourseEntry[] => {
           const course = courseByCode.get(occurrence.courseCode);
           return course ? [{ course, occurrence }] : [];
         })
         .sort(
           (a, b) =>
-            Number(b.course.hasMaterial) - Number(a.course.hasMaterial) ||
+            (planFacets.value.order === "relevance"
+              ? Number(b.course.hasMaterial) - Number(a.course.hasMaterial)
+              : planFacets.value.order === "name" ? 0
+              : compareCredit(a.occurrence.credit, b.occurrence.credit, planFacets.value.order)) ||
             a.course.name.localeCompare(b.course.name, "zh-CN") ||
             a.occurrence.id.localeCompare(b.occurrence.id),
         );
-      return { term, courses };
+      const calendar = records.calendar?.filter((event) => event.term === term);
+      return { term, courses, calendar };
     })
-    .filter((group) => group.courses.length > 0);
+    .filter((group) => group.courses.length || group.calendar?.length);
 });
 
-const normalizedKeyword = computed(() => keyword.value.trim().toLowerCase());
-const filteredCourses = computed(() =>
-  catalog.courses.filter((course) => {
-    const query = normalizedKeyword.value;
-    if (
-      query &&
-      ![course.code, course.name, ...course.aliases]
-        .join(" ")
-        .toLowerCase()
-        .includes(query)
-    ) {
-      return false;
-    }
-    if (
-      offeringCollege.value &&
-      !course.offeringColleges.includes(offeringCollege.value)
-    ) {
-      return false;
-    }
-    if (
-      trainingSchool.value &&
-      !course.schools.includes(trainingSchool.value)
-    ) {
-      return false;
-    }
-    if (searchTerm.value && !course.terms.includes(searchTerm.value))
-      return false;
-    if (materialFilter.value === "available" && !course.hasMaterial)
-      return false;
-    if (materialFilter.value === "missing" && course.hasMaterial) return false;
-    return true;
-  }),
-);
+const searchOptions = computed<SearchOptions>(() => ({
+  offeringCollege: offeringCollege.value || undefined,
+  school: trainingSchool.value || undefined,
+  term: searchTerm.value || undefined,
+  courseNature: facets.value.nature || undefined,
+  assessmentMethod: facets.value.assessment || undefined,
+  credit: facets.value.credit === "" ? undefined : Number(facets.value.credit),
+  material: materialFilter.value,
+  sort: facets.value.order,
+}));
+const filteredCourses = computed(() => searchCourses(catalog, keyword.value, searchOptions.value));
 const visibleCourses = computed(() =>
   filteredCourses.value.slice(0, resultLimit.value),
 );
 const additionalFilterCount = computed(
   () =>
-    [offeringCollege.value, trainingSchool.value, searchTerm.value].filter(
+    [offeringCollege.value, trainingSchool.value, searchTerm.value, facets.value.nature,
+      facets.value.assessment, facets.value.credit, facets.value.order !== "relevance"].filter(
       Boolean,
     ).length,
 );
@@ -256,12 +268,14 @@ const clearSearch = () => {
   trainingSchool.value = "";
   searchTerm.value = "";
   materialFilter.value = "all";
+  facets.value = emptyFacets();
 };
 
 watch(selectedSource, () => {
-  selectedPlanIdentity.value = identityOptions.value[0]?.value ?? "";
-});
+  if (!restoring) selectedPlanIdentity.value = identityOptions.value[0]?.value ?? "";
+}, { flush: "sync" });
 watch([selectedSource, selectedPlanIdentity], () => {
+  if (restoring) return;
   selectedDepartment.value = null;
   selectedPlanId.value = null;
 });
@@ -274,8 +288,11 @@ watch(majorOptions, () => {
   if (!selectedPlan.value) selectedPlanId.value = null;
 });
 watch([selectedPlanId, planReload], async ([planId], _previous, onCleanup) => {
-  selectedTerm.value = "all";
-  planRecords.value = [];
+  if (!restoring && planId !== _previous?.[0]) {
+    selectedTerm.value = "all";
+    planFacets.value = emptyFacets();
+  }
+  planRecords.value = undefined;
   planError.value = "";
   planLoading.value = false;
   if (!planId) return;
@@ -288,25 +305,70 @@ watch([selectedPlanId, planReload], async ([planId], _previous, onCleanup) => {
       catalog.planFiles[planId] ?? "",
       controller.signal,
     );
-    if (!controller.signal.aborted) planRecords.value = payload.occurrences;
+    if (!controller.signal.aborted) planRecords.value = payload;
   } catch (error) {
     if (!controller.signal.aborted) {
       planError.value =
         error instanceof Error ? error.message : "课程安排加载失败，请重试。";
     }
   } finally {
-    if (!controller.signal.aborted) planLoading.value = false;
+    if (!controller.signal.aborted) {
+      planLoading.value = false;
+      if (mode.value === "plan") void restoreScroll();
+    }
   }
 });
 watch(
-  [keyword, offeringCollege, trainingSchool, searchTerm, materialFilter],
+  [keyword, offeringCollege, trainingSchool, searchTerm, materialFilter, facets],
   () => {
-    resultLimit.value = 48;
+    if (!restoring) resultLimit.value = 48;
   },
+  { deep: true },
 );
 selectedPlanIdentity.value = identityOptions.value[0]?.value ?? "";
 
-const courseLink = (code: string) => `/courses/${encodeURIComponent(code)}`;
+const controls = {
+  mode, selectedSource, selectedPlanIdentity, selectedTrack, selectedDepartment, selectedPlanId,
+  selectedTerm, keyword, offeringCollege, trainingSchool, searchTerm, materialFilter,
+  filtersOpen, resultLimit, facets, planFiltersOpen, planFacets,
+};
+function rememberList(event: MouseEvent) {
+  if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>("a.course-card, a.title-clue");
+  if (!link || link.target === "_blank") return;
+  const values = Object.fromEntries(Object.entries(controls).map(([key, control]) => [key, control.value]));
+  // Serialize only small local control values, not the reactive catalog or plan payload.
+  history.replaceState({ ...history.state, courseList: { values: JSON.stringify(values), y: window.scrollY } }, "");
+  fromCatalog(link.pathname);
+}
+async function restoreScroll() {
+  if (restoreY === undefined) return;
+  const y = restoreY;
+  restoreY = undefined;
+  await nextTick();
+  await document.fonts?.ready;
+  requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "instant" }));
+}
+onMounted(async () => {
+  const arrival = consumeArrival();
+  const saved = history.state?.courseList;
+  if (arrival) {
+    mode.value = arrival.plan ? "plan" : "search";
+    keyword.value = arrival.keyword ?? "";
+  } else if (saved) {
+    restoring = true;
+    const values = JSON.parse(saved.values);
+    for (const [key, control] of Object.entries(controls)) {
+      if (Object.hasOwn(values, key)) control.value = values[key];
+    }
+    restoreY = saved.y;
+    await nextTick();
+    restoring = false;
+    const waitingForTitles = mode.value === "search" && keyword.value.trim() &&
+      !filteredCourses.value.length && catalog.materialTitleFile;
+    if (!waitingForTitles && (mode.value === "search" || !planLoading.value)) void restoreScroll();
+  }
+});
 const readableTerm = (term: string) =>
   term
     .replace("第一学年", "大一 · ")
@@ -355,7 +417,7 @@ const searchTermOptions = computed(() =>
 </script>
 
 <template>
-  <main class="course-explorer">
+  <main class="course-explorer" @click="rememberList">
     <header class="catalog-heading">
       <div class="heading-copy">
         <h1>课程中心</h1>
@@ -501,6 +563,7 @@ const searchTermOptions = computed(() =>
             fluid
           />
         </label>
+        <CourseFacets v-model="facets" :choices="choices" />
       </div>
 
       <div class="result-heading">
@@ -592,6 +655,8 @@ const searchTermOptions = computed(() =>
           查看全部课程
         </button>
       </div>
+      <RelatedTitles v-if="mode === 'search' && keyword.trim() && !filteredCourses.length"
+        :catalog="catalog" :query="keyword" :options="searchOptions" @ready="restoreScroll" />
 
       <div v-if="visibleCourses.length" class="list-footer">
         <span
@@ -750,6 +815,16 @@ const searchTermOptions = computed(() =>
             />
           </label>
         </div>
+        <div v-if="planRecords?.occurrences.length" class="plan-filter-actions">
+          <button type="button" class="filter-toggle" :aria-expanded="planFiltersOpen" aria-controls="plan-course-filters" @click="planFiltersOpen = !planFiltersOpen">
+            <i class="pi pi-sliders-h" aria-hidden="true" /> 筛选与排序
+          </button>
+          <span role="status">{{ planGroups.reduce((n, group) => n + group.courses.length, 0) }} 条课程安排</span>
+          <button v-if="filtersActive" type="button" class="text-button" @click="planFacets = emptyFacets()">清除课程筛选</button>
+        </div>
+        <div v-if="planFiltersOpen && planRecords?.occurrences.length" id="plan-course-filters" class="filter-grid">
+          <CourseFacets v-model="planFacets" :choices="choices" :colleges="planColleges" />
+        </div>
         <div :aria-busy="planLoading">
           <Message
             v-if="planLoading"
@@ -762,11 +837,11 @@ const searchTermOptions = computed(() =>
             {{ planError }}
             <Button label="重试" size="small" @click="planReload++" />
           </Message>
-          <p v-else-if="!planRecords.length" class="plan-note" role="status">
+          <p v-else-if="!planRecords?.occurrences.length && !planRecords?.calendar?.length" class="plan-note" role="status">
             教务尚未返回课程安排。
           </p>
           <p v-else-if="!planGroups.length" class="plan-note" role="status">
-            本学期暂无课程安排。
+            {{ filtersActive ? "没有符合筛选条件的课程安排。" : "本学期暂无课程安排。" }}
           </p>
           <div v-else class="term-groups">
             <section
@@ -776,9 +851,14 @@ const searchTermOptions = computed(() =>
             >
               <header>
                 <h3>{{ readableTerm(group.term) }}</h3>
-                <span>{{ group.courses.length }} 条课程安排</span>
+                <span v-if="group.courses.length">{{ group.courses.length }} 条课程安排</span>
               </header>
+              <p v-for="event in group.calendar" :key="event.id" class="plan-calendar">
+                <i class="pi pi-calendar" aria-hidden="true" />
+                <span>校历日程</span>{{ event.name }}
+              </p>
               <ul
+                v-if="group.courses.length"
                 class="course-grid"
                 :aria-label="`${readableTerm(group.term)}课程列表`"
               >
@@ -828,7 +908,7 @@ const searchTermOptions = computed(() =>
                           v-if="
                             item.occurrence.credit !== undefined ||
                             item.occurrence.totalHours !== undefined ||
-                            item.occurrence.courseNature
+                            item.occurrence.courseNature || item.occurrence.assessmentMethod
                           "
                         >
                           <i class="pi pi-clock" aria-hidden="true" />
@@ -840,6 +920,7 @@ const searchTermOptions = computed(() =>
                               v-if="item.occurrence.totalHours !== undefined"
                               >{{ item.occurrence.totalHours }} 学时</span
                             >
+                            <span v-if="item.occurrence.assessmentMethod">{{ item.occurrence.assessmentMethod }}</span>
                             <span v-if="item.occurrence.courseNature">{{
                               item.occurrence.courseNature
                             }}</span>
@@ -880,6 +961,9 @@ const searchTermOptions = computed(() =>
         <p v-if="activeTrack">
           请切换计划来源或{{ selectedSource === "execution" ? "入学年级" : "方案版本" }}，或清除筛选。
         </p>
+        <button v-if="alternative" type="button" class="text-button" @click="switchToExecution(alternative.cohort)">
+          切到 {{ alternative.cohort }} 级执行教学计划，查看 {{ alternative.count }} 份{{ activeTrack?.label }}计划
+        </button>
       </div>
       <ul v-else-if="activeTrack" class="plan-results" aria-label="匹配的教学计划">
         <li v-for="plan in majorOptions" :key="plan.id">
@@ -1379,8 +1463,32 @@ label > span {
   color: var(--vp-c-text-3);
   font-size: 12px;
 }
+.plan-calendar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--vp-c-bg-soft);
+  font-size: 14px;
+}
+.plan-calendar i,
+.plan-calendar span {
+  color: var(--vp-c-text-2);
+  font-size: 13px;
+}
 p.plan-note {
   padding: 24px 0;
+}
+.plan-filter-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  color: var(--vp-c-text-2);
+  font-size: 13px;
+  margin-bottom: 14px;
 }
 .empty-state {
   padding: 48px 0;

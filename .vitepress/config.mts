@@ -1,8 +1,13 @@
 import tailwindcss from "@tailwindcss/vite";
+import { copyFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { siteOrigin } from "./theme/course-location";
+import { decoratePage, pageMetadata } from "./theme/site-pages";
 import { defineConfig } from "vitepress";
 import { generateSidebar } from "vitepress-sidebar";
 import {
   courseCatalogDeliveryPlugin,
+  getCourseCatalogDirectory,
   prepareCourseCatalogBuild,
   publishPreparedCourseCatalog,
 } from "./theme/course-catalog-delivery";
@@ -12,14 +17,26 @@ import { coursePageBuildPlugin } from "./theme/course-page-build";
 // https://vitepress.dev/reference/site-config
 export default ({ command }: ConfigEnv) => {
   if (command === "build") prepareCourseCatalogBuild();
+  let metadata: ((page: string, title: string) => { title: string; description: string; tags: string[] }) | undefined;
   return defineConfig({
     title: "薪火笔记社",
+    lang: "zh-CN",
+    sitemap: { hostname: siteOrigin },
+    transformHtml(html, _file, ctx) {
+      metadata ??= pageMetadata(getCourseCatalogDirectory());
+      if (ctx.page === "404.md") {
+        // VitePress deliberately emits an empty #app on 404, even in MPA mode.
+        html = html.replace('<div id="app"></div>', () => `<div id="app">${ctx.content}</div>`);
+      }
+      return decoratePage(html, metadata(ctx.page, ctx.title));
+    },
     description:
       "用一门笔记改变一门课，期末考研竞赛科研社团都涉及的超好用HIT笔记网站！",
     head: [
       ["link", { rel: "icon", href: "/logo.png" }],
-      ["link", { rel: "stylesheet", href: "/assets/style.css?v=17" }],
-      ["script", { type: "module", src: "/assets/course-resource.js?v=16" }],
+      ["link", { rel: "stylesheet", href: "/assets/style.css?v=18" }],
+      ["script", { type: "module", src: "/assets/site.js?v=18" }],
+      ["script", { type: "module", src: "/assets/course-resource.js?v=18" }],
     ],
     buildConcurrency: 8,
     vite: {
@@ -31,34 +48,9 @@ export default ({ command }: ConfigEnv) => {
     },
     async buildEnd(siteConfig) {
       await publishPreparedCourseCatalog(siteConfig.outDir, siteConfig.mpa ?? false);
+      await copyFile(resolve("node_modules/pdfjs-dist/build/pdf.worker.min.mjs"), resolve(siteConfig.outDir, "assets/pdf.worker.min.mjs"));
     },
     themeConfig: {
-      // https://vitepress.dev/reference/default-theme-config
-      search: {
-        provider: "local",
-        options: {
-          miniSearch: {
-            options: {
-              tokenize: (text: string, fieldName?: string | undefined) =>
-                Array.from(
-                  new Intl.Segmenter("cn", { granularity: "word" }).segment(
-                    text,
-                  ),
-                )
-                  .filter((segment) => segment.isWordLike)
-                  .map((segment) => segment.segment),
-            },
-          },
-        },
-      },
-
-      nav: [
-        { text: "主页", link: "/" },
-        { text: "课程中心", link: "/courses/", activeMatch: "/courses/" },
-        { text: "笔记", link: "/lessons", activeMatch: "/lessons" },
-        { text: "友站和其他资源", link: "/friends", activeMatch: "/friends" },
-      ],
-
       sidebar: generateSidebar([
         {
           resolvePath: "/",
@@ -70,6 +62,8 @@ export default ({ command }: ConfigEnv) => {
             "docs",
             "README.md",
             "CONTRIBUTING.md",
+            "AGENTS.md",
+            "CONTEXT.md",
             "team.md",
             "courses",
           ],
@@ -81,15 +75,6 @@ export default ({ command }: ConfigEnv) => {
 ⚠️ 重要声明：本项目内所有电子教材资源均来源于 Z-Library 公开共享平台，仅作个人学习交流使用，不用于商业牟利。`,
         copyright: "Copyright © 2024-present, 薪火笔记社. CC BY-NC-SA 4.0",
       },
-
-      socialLinks: [
-        {
-          icon: "github",
-          link: "https://github.com/HIT-Fireworks/fireworks-notes-society",
-        },
-      ],
-
-      logo: "/logo.png",
 
       editLink: {
         pattern:
@@ -109,7 +94,7 @@ export default ({ command }: ConfigEnv) => {
 
     lastUpdated: true,
     cleanUrls: true,
-    srcExclude: ["README.md", "CONTRIBUTING.md", "docs/**"],
+    srcExclude: ["README.md", "CONTRIBUTING.md", "AGENTS.md", "CONTEXT.md", "docs/**", "parts/**", ".workspaces/**", ".worktrees/**"],
     markdown: {
       math: true,
     },

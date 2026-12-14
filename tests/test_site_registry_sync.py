@@ -259,6 +259,71 @@ class SiteRegistrySyncTest(unittest.TestCase):
             scopes.assert_not_called()
         self.assertEqual(self.site_files(), before)
 
+    def catalog_snapshot(self):
+        store = sync.validation.Store(self.registry / 'repository-manifest.json')
+        manifest = store.expand(store.raw)
+        course = {'course_code': 'CAT003', 'course_name': '课程甲', 'descriptor_id': 'course-code:CAT003',
+                  'resource_status': 'pending_resources'}
+        manifest['course_descriptors'].append({
+            **course, 'record_ids': ['catalog'], 'metadata_path': 'curriculum/descriptors/CAT003.json',
+            'course_attributes': {'display_badges': []},
+        })
+        manifest['curriculum_records'].extend([
+            {**course, 'record_id': 'catalog', 'source_plan': 'plan', 'identity_status': 'coded',
+             'status': 'pending-resources', 'metadata_path': 'curriculum/records/catalog.json'},
+            {'record_id': 'event', 'source_plan': 'plan', 'record_kind': 'schedule', 'status': 'schedule',
+             'identity_status': 'schedule', 'source_course_code': 'RAW-EVENT', 'course_name': '考试周',
+             'course_code': None, 'metadata_path': 'curriculum/records/event.json'},
+            {'record_id': 'requirement', 'source_plan': 'plan', 'course_code': '',
+             'metadata_path': 'curriculum/records/requirement.json'},
+        ])
+        indexes = manifest['curriculum_metadata_indexes']
+        indexes['by_plan']['plan'].extend(['catalog', 'event', 'requirement'])
+        indexes['pending_course_code'].append('requirement')
+        manifest['summary'].update(course_descriptor_count=3, curriculum_record_count=5,
+                                   curriculum_metadata_record_count=5)
+        return manifest
+
+    def test_pending_course_and_schedule_sync_without_creating_routes(self):
+        manifest = self.catalog_snapshot()
+        (self.registry / 'repository-manifest.json').write_bytes(encode(manifest))
+        result = sync.sync_snapshot(self.site, self.registry, self.commit())
+        validated = result['validation']
+        self.assertEqual((validated['course_descriptor_count'], validated['coded_records'],
+                          validated['pending_resources'], validated['schedule_records'],
+                          validated['uncoded_records'], validated['repository_route_count']), (3, 3, 1, 1, 1, 2))
+        self.assertEqual(sync.validation.validate(self.site)['repository_count'], 2)
+
+    def test_rejects_ambiguous_catalog_or_calendar_ownership_before_sync(self):
+        for key in ('missing-status', 'mixed-owner', 'descriptor-repo', 'record-repo', 'wrong-descriptor',
+                    'missing-record-status', 'event-code', 'event-repo', 'event-in-pending', 'event-in-descriptor'):
+            with self.subTest(key=key):
+                manifest = self.catalog_snapshot()
+                descriptor = manifest['course_descriptors'][-1]
+                record, event = manifest['curriculum_records'][2:4]
+                if key == 'missing-status':
+                    del descriptor['resource_status']
+                elif key == 'mixed-owner':
+                    manifest['course_descriptors'][0]['resource_status'] = 'pending_resources'
+                elif key == 'descriptor-repo':
+                    descriptor['physical_repository_id'] = 'physical-COURSE-A'
+                elif key == 'record-repo':
+                    record['attachment_repo_id'] = 'COURSE-A'
+                elif key == 'wrong-descriptor':
+                    record['descriptor_id'] = 'course-code:C001'
+                elif key == 'missing-record-status':
+                    del record['resource_status']
+                elif key == 'event-code':
+                    event['course_code'] = 'RAW-EVENT'
+                elif key == 'event-repo':
+                    event['repo_id'] = 'COURSE-B'
+                elif key == 'event-in-pending':
+                    manifest['curriculum_metadata_indexes']['pending_course_code'].append('event')
+                else:
+                    descriptor['record_ids'].append('event')
+                (self.registry / 'repository-manifest.json').write_bytes(encode(manifest))
+                self.assert_rejected_without_site_changes(self.commit())
+
     def test_rejects_missing_or_unsupported_classification_before_any_site_write(self):
         path = self.registry / "repository-manifest.json"
         for value in (None, {}, {**classification(), "schema_version": 2},

@@ -25,7 +25,7 @@ function encodePath(value: string): string {
     .join("/");
 }
 
-function repositoryPath(file: RepositoryResourceLink): string {
+export function repositoryPath(file: RepositoryResourceLink): string {
   const query = file.commit ? `?ref=${encodeURIComponent(file.commit)}` : "";
   return `/gh/${encodeURIComponent(file.repoId)}/${encodePath(file.path)}${query}`;
 }

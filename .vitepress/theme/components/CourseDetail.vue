@@ -13,6 +13,7 @@ export function serializeResourceFiles(files: CourseDetailFile[]): string {
 <script setup lang="ts">
 import type { CourseDetailData, CourseDetailPlan } from "../course-catalog";
 import { programKindHint } from "../plan-trait-display";
+import { feedbackHref } from "../course-location";
 import CourseNameLine from "./CourseNameLine.vue";
 import RepositoryResources from "./RepositoryResources.vue";
 
@@ -73,9 +74,13 @@ const sectionLabel = (item: DetailArrangement) => {
 <template>
   <article class="course-detail">
     <nav class="course-breadcrumb" aria-label="面包屑">
-      <a href="/courses/">课程中心</a>
+      <button type="button" data-return-list hidden>返回原列表</button>
+      <a href="/courses/">返回课程目录</a>
       <span aria-hidden="true">/</span>
       <span class="course-code" aria-current="page">{{ course.code }}</span>
+      <button type="button" class="share-course" data-copy-course>
+        <i class="pi pi-link" aria-hidden="true" /> 复制课程链接
+      </button>
     </nav>
 
     <header class="course-heading">
@@ -118,7 +123,12 @@ const sectionLabel = (item: DetailArrangement) => {
       class="resources-section"
       aria-labelledby="course-materials-heading"
     >
-      <h2 id="course-materials-heading">课程资料</h2>
+      <div class="materials-title">
+        <h2 id="course-materials-heading">课程资料</h2>
+        <a class="contribute" :class="{ primary: !course.hasMaterial }" :href="feedbackHref(course)" target="_blank" rel="noopener noreferrer">
+          <i class="pi pi-plus" aria-hidden="true" /> 提交资料线索
+        </a>
+      </div>
       <aside
         v-if="course.repositories.length"
         class="repository-coverage"
@@ -167,8 +177,8 @@ const sectionLabel = (item: DetailArrangement) => {
         <RepositoryResources :files="resourceFiles" :repo-id="repository.repoId" :built-commit="repository.commit" :built-tree-sha="repository.treeSha" />
       </div>
       <div v-else class="materials-empty">
-        <p>这门课暂未关联资料仓库。</p>
-        <a href="https://github.com/HIT-Fireworks/fireworks-notes-society/issues/new" target="_blank" rel="noopener noreferrer">提交资料线索</a>
+        <strong>暂无资料</strong>
+        <p>这门课已收录在课程目录中，尚未关联资料仓库。</p>
       </div>
     </section>
 
@@ -231,6 +241,12 @@ const sectionLabel = (item: DetailArrangement) => {
   color: var(--vp-c-text-2);
   font-size: 13px;
 }
+.course-breadcrumb button { min-height: 40px; color:var(--vp-c-brand-1); }
+.share-course { margin-left:auto; }
+.materials-title { display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:14px; }
+.course-detail .contribute { padding:10px 12px; border-radius:8px; font-size:14px; background:var(--vp-c-bg-soft); }
+.course-detail .contribute.primary { color:white; background:var(--vp-c-brand-2); font-weight:600; }
+.contribute i { font-size:12px; }
 .course-detail a {
   color: var(--vp-c-brand-1);
   text-decoration: none;
@@ -314,7 +330,7 @@ const sectionLabel = (item: DetailArrangement) => {
   font-size: 14px;
 }
 .materials-empty p {
-  margin: 0 0 8px;
+  margin: 6px 0 0;
   color: var(--vp-c-text-2);
 }
 .repository-coverage {

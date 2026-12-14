@@ -35,6 +35,7 @@ export interface CourseCatalogCourse {
   fileCount: number;
   bytes: number;
   repoId?: string;
+  resourceStatus?: "pending_resources";
 }
 
 export interface CourseCatalogOccurrence {
@@ -62,6 +63,7 @@ export interface CourseCatalogIndex {
   plans: CourseCatalogPlan[];
   courses: CourseCatalogCourse[];
   occurrences: CourseCatalogOccurrence[];
+  calendar: Array<{ id: string; planId: string; term: string; name: string }>;
 }
 
 export type CourseDetailFile = ResourceFile;
@@ -241,13 +243,19 @@ export function buildCourseCatalog(manifest: CourseCatalogManifestData): {
     });
   }
   const descriptorByCode = new Map<string, JsonObject>();
+  const pendingResources = new Set<string>();
   for (const descriptor of manifest.course_descriptors) {
     const code = text(descriptor.course_code);
     if (!code || descriptorByCode.has(code)) throw new Error(`课程描述 course_code 缺失或重复：${code}`);
+    if (descriptor.resource_status === "pending_resources") {
+      if (descriptor.repo_id) throw new Error(`待资源课程不能绑定资料仓：${code}`);
+      pendingResources.add(code);
+    }
     descriptorByCode.set(code, descriptor);
   }
   const recordsByCode = new Map<string, JsonObject[]>();
   const occurrences: CourseCatalogOccurrence[] = [];
+  const calendar: CourseCatalogIndex["calendar"] = [];
   const occurrenceIds = new Set<string>();
   const occurrenceByRecord = new Map<JsonObject, CourseCatalogOccurrence>();
   for (const record of manifest.curriculum_records) {
@@ -255,7 +263,8 @@ export function buildCourseCatalog(manifest: CourseCatalogManifestData): {
     const code = text(record.course_code);
     const term = text(record.recommended_year_semester) || "未标注学期";
     if (planId) plansById.get(planId)?.terms.push(term);
-    if (!code) continue;
+    const isSchedule = record.record_kind === "schedule";
+    if (!code && !isSchedule) continue;
     if (!planId || !plansById.has(planId)) throw new Error(`课程记录 ${code} 引用了不存在的方案 ${planId || "(空)"}`);
     const sourceSection = text(record.source_section);
     const sourceOrdinal = scalarText(record.source_ordinal);
@@ -264,6 +273,16 @@ export function buildCourseCatalog(manifest: CourseCatalogManifestData): {
     const occurrenceId = recordId || `legacy:${encodeURIComponent(planId)}:${encodeURIComponent(sourceSection)}:${encodeURIComponent(sourceOrdinal)}`;
     if (occurrenceIds.has(occurrenceId)) throw new Error(`课程记录 ID 重复：${occurrenceId}`);
     occurrenceIds.add(occurrenceId);
+    if (isSchedule) {
+      const name = text(record.course_name);
+      if (code || record.repo_id || !name) throw new Error(`校历日程不能作为课程或绑定资料仓：${occurrenceId}`);
+      calendar.push({ id: occurrenceId, planId, term, name });
+      continue;
+    }
+    if (pendingResources.has(code) !== (record.resource_status === "pending_resources") ||
+        (pendingResources.has(code) && record.repo_id)) {
+      throw new Error(`课程记录与待资源状态不符：${occurrenceId}`);
+    }
     const relation = object(record.relation);
     const occurrence: CourseCatalogOccurrence = {
       id: occurrenceId,
@@ -294,6 +313,7 @@ export function buildCourseCatalog(manifest: CourseCatalogManifestData): {
     const repoId = text(repository.repo_id);
     for (const code of Array.isArray(repository.course_codes) ? repository.course_codes.map(text) : []) {
       if (!repoId || !code) continue;
+      if (pendingResources.has(code)) throw new Error(`待资源课程不能成为仓库成员：${code}`);
       repoByCode.set(code, repoId);
       const members = codesByRepo.get(repoId) ?? new Set<string>();
       members.add(code);
@@ -342,7 +362,8 @@ export function buildCourseCatalog(manifest: CourseCatalogManifestData): {
       offeringColleges: unique(records.map((record) => text(record.offering_college))),
       schools: unique(majors.map((item) => detailPlans[item.planIndex]?.school ?? "")),
       terms: sortTerms(majors.map((item) => item.term)),
-      hasMaterial: stats.fileCount > 0, fileCount: stats.fileCount, bytes: stats.bytes, repoId,
+      hasMaterial: stats.fileCount > 0, fileCount: stats.fileCount, bytes: stats.bytes,
+      ...(pendingResources.has(code) ? { resourceStatus: "pending_resources" } : { repoId }),
     };
     courses.push(summary);
     const repository = repoId && snapshot ? [{
@@ -367,7 +388,7 @@ export function buildCourseCatalog(manifest: CourseCatalogManifestData): {
   courses.sort((a, b) => Number(b.hasMaterial) - Number(a.hasMaterial) || a.name.localeCompare(b.name, "zh-CN") || a.code.localeCompare(b.code));
   const plans = Array.from(plansById.values()).sort((a, b) => a.sourceKind.localeCompare(b.sourceKind) || (b.entryCohort || b.planVersion).localeCompare(a.entryCohort || a.planVersion) || a.school.localeCompare(b.school, "zh-CN") || a.majorName.localeCompare(b.majorName, "zh-CN") || a.majorCode.localeCompare(b.majorCode));
   return {
-    index: { entryCohorts: unique(plans.map((plan) => plan.entryCohort)).sort((a, b) => b.localeCompare(a)), planVersions: unique(plans.map((plan) => plan.planVersion)).sort((a, b) => b.localeCompare(a)), schools: unique(plans.map((plan) => plan.school)), offeringColleges: unique(courses.flatMap((course) => course.offeringColleges)), terms: sortTerms(occurrences.map((record) => record.term)), plans, courses, occurrences },
+    index: { entryCohorts: unique(plans.map((plan) => plan.entryCohort)).sort((a, b) => b.localeCompare(a)), planVersions: unique(plans.map((plan) => plan.planVersion)).sort((a, b) => b.localeCompare(a)), schools: unique(plans.map((plan) => plan.school)), offeringColleges: unique(courses.flatMap((course) => course.offeringColleges)), terms: sortTerms(occurrences.map((record) => record.term)), plans, courses, occurrences, calendar },
     details, detailPlans,
   };
 }

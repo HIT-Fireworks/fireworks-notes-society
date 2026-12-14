@@ -4,12 +4,9 @@ sidebar: false
 outline: false
 pageClass: course-catalog-page
 head:
-  - - link
-    - rel: stylesheet
-      href: /assets/style.css?v=17
   - - script
     - type: module
-      src: /assets/course-explorer.js?v=17
+      src: /assets/course-explorer.js?v=18
 ---
 
 <script setup lang="ts">

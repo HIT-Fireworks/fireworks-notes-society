@@ -5,18 +5,28 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import type { Plugin } from "vite";
 import { getCourseCatalogIndex, getCourseDetailCatalog, getCourseDetailPage, type CourseCatalogIndex, type CourseCatalogOccurrence, type CourseDetailCatalog } from "./course-catalog";
-import { setResourceTreeDirectory } from "./resource-tree-store";
+import { getResourceTreeSnapshots, setResourceTreeDirectory } from "./resource-tree-store";
+import { materialTitleIndex } from "./material-title-index";
+import { projectFilterRows, type FilterRows } from "./course-filters";
 
 const buildStateKey = Symbol.for("fireworks.course-catalog-build.v1");
 interface CourseCatalogBuildState { directory: string; catalog?: CourseCatalogDirectory }
 const buildState = globalThis as typeof globalThis & { [buildStateKey]?: CourseCatalogBuildState };
-export interface CourseCatalogDirectory extends Omit<CourseCatalogIndex, "occurrences"> { planFiles: Record<string, string> }
-export interface CoursePlanRecords { planId: string; occurrences: CourseCatalogOccurrence[] }
+export interface CourseCatalogDirectory extends Omit<CourseCatalogIndex, "occurrences" | "calendar"> {
+  planFiles: Record<string, string>;
+  filterRows: FilterRows;
+  materialTitleFile?: string;
+}
+export interface CoursePlanRecords {
+  planId: string;
+  occurrences: CourseCatalogOccurrence[];
+  calendar?: CourseCatalogIndex["calendar"];
+}
 export interface CoursePlanBundle { plans: Record<string, CoursePlanRecords> }
 export interface CourseCatalogDelivery { directory: CourseCatalogDirectory; files: Map<string, CoursePlanBundle> }
 
 export function buildCourseCatalogDelivery(index: CourseCatalogIndex): CourseCatalogDelivery {
-  const { occurrences, ...summary } = index;
+  const { occurrences, calendar, ...summary } = index;
   const planFiles: Record<string, string> = Object.create(null);
   const files = new Map<string, CoursePlanBundle>();
   const byPlan = new Map<string, CoursePlanRecords>();
@@ -25,6 +35,11 @@ export function buildCourseCatalogDelivery(index: CourseCatalogIndex): CourseCat
     const bundle = byPlan.get(occurrence.planId);
     if (!bundle) throw new Error(`课程记录引用不存在的方案：${occurrence.id}`);
     bundle.occurrences.push(occurrence);
+  }
+  for (const event of calendar) {
+    const bundle = byPlan.get(event.planId);
+    if (!bundle) throw new Error(`日程引用不存在的方案：${event.id}`);
+    (bundle.calendar ??= []).push(event);
   }
   const targetBytes = 1024 * 1024;
   let bundle: CoursePlanBundle = { plans: Object.create(null) };
@@ -43,7 +58,7 @@ export function buildCourseCatalogDelivery(index: CourseCatalogIndex): CourseCat
     bytes += (count ? 1 : 0) + entryBytes; bundle.plans[id] = payload; count++;
   }
   flush();
-  return { directory: { ...summary, planFiles }, files };
+  return { directory: { ...summary, planFiles, filterRows: projectFilterRows(index) }, files };
 }
 
 let cachedIndex: CourseCatalogIndex | undefined;
@@ -86,6 +101,7 @@ export async function publishPreparedCourseCatalog(outDir: string, mpa: boolean)
   try {
     await cp(path.join(prepared.directory, "course-catalog.json"), path.join(outDir, "course-catalog.json"));
     await cp(path.join(prepared.directory, "course-plans"), path.join(outDir, "course-plans"), { recursive: true });
+    await cp(path.join(prepared.directory, "course-titles"), path.join(outDir, "course-titles"), { recursive: true });
     await cp(path.join(prepared.directory, "resource-tree"), path.join(outDir, "resource-tree"), { recursive: true });
     if (!mpa) await cp(path.join(prepared.directory, "course-details"), path.join(outDir, "course-details"), { recursive: true });
   } finally { delete buildState[buildStateKey]; await rm(prepared.directory, { recursive: true, force: true }); }
@@ -104,7 +120,12 @@ export async function publishCourseCatalog(outDir: string): Promise<void> {
   await mkdir(outDir, { recursive: true });
   const delivery = getCourseCatalogDelivery();
   await mkdir(path.join(outDir, "course-plans"), { recursive: true });
-  await writeFile(path.join(outDir, "course-catalog.json"), JSON.stringify(delivery.directory), "utf8");
+  const titles = JSON.stringify(materialTitleIndex(delivery.directory.courses, getResourceTreeSnapshots()));
+  const digest = createHash("sha256").update(titles).digest("hex");
+  const materialTitleFile = `/course-titles/${digest}.json`;
+  await mkdir(path.join(outDir, "course-titles"), { recursive: true });
+  await writeFile(path.join(outDir, materialTitleFile.slice(1)), titles, "utf8");
+  await writeFile(path.join(outDir, "course-catalog.json"), JSON.stringify({ ...delivery.directory, materialTitleFile }), "utf8");
   for (const [url, payload] of delivery.files) await writeFile(path.join(outDir, url.slice(1)), JSON.stringify(payload), "utf8");
   await publishCourseDetails(outDir);
 }

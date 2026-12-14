@@ -36,6 +36,8 @@ export const courseCatalogManifestFields = {
     },
   },
   curriculum_records: {
+    record_kind: true,
+    resource_status: true,
     source_plan: true,
     course_code: true,
     course_name: true,
@@ -53,6 +55,7 @@ export const courseCatalogManifestFields = {
     offering_college: true,
   },
   course_descriptors: {
+    resource_status: true,
     course_code: true,
     course_name: true,
     repo_id: true,

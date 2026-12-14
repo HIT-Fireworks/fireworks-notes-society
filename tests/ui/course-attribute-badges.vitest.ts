@@ -91,12 +91,108 @@ const badgeContent = (node: Pick<DOMWrapper<Element>, "findAll">) => node.findAl
 
 afterEach(() => vi.restoreAllMocks());
 
+it("普通检索不拉取标题；弱建议单列、来源可追溯、仅链接纯课号且过时结果不回填", async () => {
+  const pending = Promise.withResolvers<Response>();
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => pending.promise);
+  const catalog = {
+    ...delivery.directory,
+    courses: delivery.directory.courses.map(c => c.code === ordinaryCode
+      ? { ...c, repoId: "EXAMPLE", hasMaterial: true, fileCount: 1 } : c),
+    materialTitleFile: `/course-titles/${"a".repeat(64)}.json`,
+  };
+  const page = mount(CourseExplorer, { props: { catalog }, global });
+  try {
+    const input = page.get('input[aria-label="搜索课程名称或代码"]');
+    await input.setValue(ordinaryCode);
+    expect(page.get(".course-card").attributes("href")).toBe(`/courses/${ordinaryCode}`);
+    expect(fetch).not.toHaveBeenCalled();
+    await input.setValue("线代");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await input.setValue("量子土豆烤箱");
+    pending.resolve(new Response(JSON.stringify([[ordinaryCode, "EXAMPLE", "b".repeat(40), ["笔记/线性代数/讲义.pdf"]]])));
+    await flushPromises();
+    expect(page.find(".title-clue").exists()).toBe(false);
+    await input.setValue("线代");
+    await vi.waitFor(() => expect(page.find(".title-clue").exists()).toBe(true));
+    expect(page.find(".course-card").exists()).toBe(false);
+    expect(page.get(".title-clues").text()).toContain("不代表课程同义");
+    expect(page.get(".title-clue").text()).toContain("笔记/线性代数/讲义.pdf");
+    expect(page.get(".title-clue").text()).toContain("来源：GitHub");
+    expect(page.get(".title-clue").attributes("href")).toBe(`/courses/${ordinaryCode}`);
+    await choose(page, "资料状态", "missing");
+    await flushPromises();
+    expect(page.find(".title-clue").exists()).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  } finally { page.unmount(); }
+});
+
+describe("待资源课程与校历日程", () => {
+  it("无仓同名课按完整课号打开，披露教学计划但不挂载资料树或提供仓库链接", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch");
+    const page = explorer();
+    const detailPage = mount(CourseDetail, { props: getCourseDetailPage(ordinaryCode, detail), global });
+    try {
+      await page.get('input[aria-label="搜索课程名称或代码"]').setValue(ordinaryCode);
+      const card = page.get(`#course-search-panel a[href="/courses/${ordinaryCode}"]`);
+      expect(card.get("h2").text()).toBe("光学");
+      expect(card.text()).toContain("暂无资料");
+      expect(detailPage.get(".course-breadcrumb").text()).toContain(ordinaryCode);
+      expect(detailPage.get(".resources-section").text()).toContain("暂无资料");
+      expect(detailPage.find("[data-resource-root], .repository-coverage").exists()).toBe(false);
+      const issue = new URL(detailPage.get(".contribute").attributes("href")!);
+      expect(issue.pathname).toBe("/HIT-Fireworks/fireworks-notes-society/issues/new");
+      expect(issue.searchParams.get("body")).toContain(`课号：${ordinaryCode}`);
+      expect(issue.searchParams.get("body")).toContain("课名：光学");
+      expect(issue.searchParams.get("body")).not.toContain("目标资料仓");
+      expect(detailPage.get(".course-breadcrumb a").attributes("href")).toBe("/courses/");
+      expect(detailPage.get(".course-disclosure").text()).toContain("应用物理学");
+      expect(fetch).not.toHaveBeenCalled();
+    } finally { detailPage.unmount(); page.unmount(); }
+  });
+
+  it("日程独立于课程数和链接；只有日程的学期可见，切换计划后不残留", async () => {
+    const otherTerm = "第一学年春季";
+    const scoped = buildCourseCatalogDelivery({
+      ...model.index,
+      plans: model.index.plans.map((plan) => plan.id === "physics"
+        ? { ...plan, terms: [semester, otherTerm] } : plan),
+      calendar: [
+        { id: "exam", planId: "physics", name: "考试周", term: semester },
+        { id: "break", planId: "physics", name: "机动周", term: otherTerm },
+      ],
+    });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => new Response(JSON.stringify(scoped.files.get(String(url)))));
+    const page = mount(CourseExplorer, { props: { catalog: scoped.directory }, global });
+    try {
+      await page.get("#course-mode-plan").trigger("click");
+      await choose(page, "计划来源", "curriculum");
+      await choose(page, "计划培养学院", "32\0物理学院");
+      await choose(page, "专业", "physics");
+      await flushPromises();
+      const panel = page.get("#course-plan-panel");
+      expect(panel.get(".term-group header").text()).toContain("4 条课程安排");
+      expect(panel.get(".plan-calendar").text()).toContain("考试周");
+      expect(panel.get(`a[href="/courses/${ordinaryCode}"]`).text()).toContain("暂无资料");
+      expect(panel.findAll("a").some((a) => a.text().includes("考试周"))).toBe(false);
+      await choose(page, "显示学期", otherTerm);
+      expect(panel.get(".plan-calendar").text()).toContain("机动周");
+      expect(panel.find(".course-grid, a").exists()).toBe(false);
+      expect(panel.text()).not.toContain("考试周");
+      await choose(page, "专业", "physics-minor");
+      await flushPromises();
+      expect(panel.find(".plan-calendar").exists()).toBe(false);
+      expect(panel.get(".course-card .course-code").text()).toBe(minorCode);
+    } finally { page.unmount(); }
+  });
+});
+
 describe("专项计划按当前来源和版本或年级筛选", () => {
   it("只列出已确认的计划，可直达专业；切换方向清除失效的学院、计划与学期", async () => {
     const page = explorer();
     servePlans();
     try {
       await page.get("#course-mode-plan").trigger("click");
+      await choose(page, "计划来源", "curriculum");
       await trackButton(page, "英才").trigger("click");
       expect(page.findAll(".plan-result .plan-track").map((badge) => badge.text())).toEqual(["英才"]);
       expect(control(page, "计划培养学院").props("options")).toEqual([{ value: "32\0物理学院", label: "物理学院 · 32" }]);
@@ -131,6 +227,8 @@ describe("专项计划按当前来源和版本或年级筛选", () => {
     servePlans();
     try {
       await page.get("#course-mode-plan").trigger("click");
+      expect(control(page, "计划来源").props("modelValue")).toBe("execution");
+      await choose(page, "计划来源", "curriculum");
       await trackButton(page, "英才").trigger("click");
       await choose(page, "计划来源", "execution");
       expect(page.get(".plan-result").text()).toContain("试验班");
@@ -143,6 +241,10 @@ describe("专项计划按当前来源和版本或年级筛选", () => {
       await choose(page, "入学年级", "2025");
       expect(page.find(".selected-plan-heading").exists()).toBe(false);
       expect(page.get("#course-plan-panel .empty-state").text()).toContain("没有符合条件的英才计划");
+      await page.get("#course-plan-panel .empty-state button").trigger("click");
+      expect(control(page, "入学年级").props("modelValue")).toBe("2026");
+      expect(page.get(".plan-result").text()).toContain("试验班");
+      await choose(page, "入学年级", "2025");
       expect(control(page, "计划培养学院").props("disabled")).toBe(true);
       await trackButton(page, "强基").trigger("click");
       expect(page.get("#course-plan-panel .empty-state").text()).toContain("没有符合条件的强基计划");
@@ -223,6 +325,7 @@ describe("课程属性与教务课名分开呈现", () => {
       expect(directoryBadges.map((badge) => badge.label)).toEqual(labels);
       servePlans();
       await page.get("#course-mode-plan").trigger("click");
+      await choose(page, "计划来源", "curriculum");
       const plan = model.index.plans.find((item) => item.id === planId)!;
       await choose(page, "计划培养学院", `${plan.departmentCode}\0${plan.school}`);
       await choose(page, "专业", planId);

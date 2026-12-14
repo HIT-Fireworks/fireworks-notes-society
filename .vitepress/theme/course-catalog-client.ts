@@ -4,10 +4,15 @@ import type {
   CoursePlanRecords,
 } from "./course-catalog-delivery";
 
-export async function loadCourseCatalog(): Promise<CourseCatalogDirectory> {
-  const response = await fetch("/course-catalog.json");
-  if (!response.ok) throw new Error(`课程目录加载失败：${response.status}`);
-  return (await response.json()) as CourseCatalogDirectory;
+let directory: Promise<CourseCatalogDirectory> | undefined;
+export function loadCourseCatalog(): Promise<CourseCatalogDirectory> {
+  return directory ??= fetch("/course-catalog.json").then((response) => {
+    if (!response.ok) throw new Error(`课程目录加载失败：${response.status}`);
+    return response.json() as Promise<CourseCatalogDirectory>;
+  }).catch((error) => {
+    directory = undefined;
+    throw error;
+  });
 }
 
 export async function loadCoursePlan(
@@ -29,7 +34,11 @@ export async function loadCoursePlan(
     !payload ||
     payload.planId !== planId ||
     !Array.isArray(payload.occurrences) ||
-    payload.occurrences.some((item) => !item || item.planId !== planId)
+    payload.occurrences.some((item) => !item || item.planId !== planId) ||
+    (payload.calendar !== undefined &&
+      (!Array.isArray(payload.calendar) || payload.calendar.some((event) =>
+        !event || event.planId !== planId || !event.id || !event.term || !event.name,
+      )))
   ) {
     throw new Error("课程安排与所选方案不一致，请刷新目录后重试。");
   }

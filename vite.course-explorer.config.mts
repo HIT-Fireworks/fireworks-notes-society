@@ -13,10 +13,12 @@ export default defineConfig({
     },
   },
   build: {
+    target: "esnext",
     emptyOutDir: false,
     outDir: ".vitepress/dist/assets",
     lib: {
       entry: {
+        site: fileURLToPath(new URL("./.vitepress/theme/site-client.ts", import.meta.url)),
         "course-explorer": fileURLToPath(
           new URL("./.vitepress/theme/course-explorer-client.ts", import.meta.url),
         ),

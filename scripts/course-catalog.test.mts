@@ -687,11 +687,18 @@ test(
 test("计划包完整保留各计划记录且目录可定位每份计划", () => {
   const delivery = buildCourseCatalogDelivery(catalog);
   assert.ok(!("occurrences" in delivery.directory));
+  assert.ok(!("calendar" in delivery.directory));
   assert.equal(
     Object.keys(delivery.directory.planFiles).length,
     catalog.plans.length,
   );
   const byPlan = new Map<string, typeof catalog.occurrences>();
+  const calendarByPlan = new Map<string, typeof catalog.calendar>();
+  for (const event of catalog.calendar) {
+    const entries = calendarByPlan.get(event.planId) ?? [];
+    entries.push(event);
+    calendarByPlan.set(event.planId, entries);
+  }
   for (const item of catalog.occurrences) {
     const records = byPlan.get(item.planId) ?? [];
     records.push(item);
@@ -704,6 +711,7 @@ test("计划包完整保留各计划记录且目录可定位每份计划", () =>
     const payload = delivery.files.get(url)!.plans[plan.id];
     assert.equal(payload.planId, plan.id);
     assert.deepEqual(payload.occurrences, byPlan.get(plan.id) ?? []);
+    assert.deepEqual(payload.calendar ?? [], calendarByPlan.get(plan.id) ?? []);
     total += payload.occurrences.length;
   }
   assert.equal(total, catalog.occurrences.length);
@@ -770,6 +778,12 @@ test("方案客户端拒绝错误身份与错误HTTP响应并传递取消信号"
       }),
     ));
     await assert.rejects(loadCoursePlan("selected", url), /不一致/);
+    mockFetch(async () => new Response(JSON.stringify({
+      plans: { selected: { planId: "selected", occurrences: [], calendar: [
+        { id: "other-event", planId: "other", name: "注册周", term: "第一学年秋季" },
+      ] } },
+    })));
+    await assert.rejects(loadCoursePlan("selected", url), /不一致/);
     mockFetch(async () => new Response(
       JSON.stringify({
         plans: {
@@ -791,6 +805,7 @@ test("计划包跨越字节边界后无丢失，单个超大计划仍保持完�
   const large = "课".repeat(360000);
   const index = {
     ...catalog,
+    calendar: [],
     plans: ["a", "b", "c"].map((id) => ({ ...catalog.plans[0], id })),
     occurrences: ["a", "b", "c"].map((id) => ({
       ...catalog.occurrences[0],

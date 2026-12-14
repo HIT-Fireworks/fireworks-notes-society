@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /docs/
+Disallow: /parts/
+Sitemap: https://fireworks.jwyihao.top/sitemap.xml

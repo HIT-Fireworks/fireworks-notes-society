@@ -90,6 +90,44 @@ test("站点分片视图保留课程身份、安排、徽章及六项原始状�
   assert.deepEqual(view.repositories, [{ repo_id: "site-view-repository", course_codes: ["SITE-A"] }]);
 });
 
+test("待资源课保留同码安排，不继承同名资料；日程标志而非名称决定是否生成课程", (t) => {
+  const { save } = storage(t);
+  const input = fixture();
+  const pending = { course_code: "PENDING", course_name: "正式课程甲", resource_status: "pending_resources" };
+  input.course_descriptors.push(
+    { ...pending, course_attributes: { display_badges: [] } },
+    { course_code: "REAL", course_name: "考试周", repo_id: "real", course_attributes: { display_badges: [] } },
+  );
+  const base = { source_plan: "execution", recommended_year_semester: "第三学年春季" };
+  input.curriculum_records.push(
+    { ...base, ...pending, record_id: "new", course_name: "课程甲别名" },
+    { ...base, record_id: "real", course_code: "REAL", course_name: "考试周" },
+    { ...base, record_id: "requirement", course_name: "无号要求" },
+  );
+  const names = ["考试周", "放假", "机动周", "注册周", "选课周"];
+  for (const name of names) input.curriculum_records.push({
+    ...base, record_id: `schedule:${name}`, record_kind: "schedule", course_name: name,
+    course_code: null, source_course_code: "RAW-EVENT",
+  });
+  const view = readManifestView<CourseCatalogManifestData>(save(input), courseCatalogManifestFields, true);
+  const { index, details } = buildCourseCatalog(view);
+  const course = details.get("PENDING")!;
+  assert.equal(course.resourceStatus, "pending_resources");
+  assert.equal(course.repoId, undefined);
+  assert.equal(course.hasMaterial, false);
+  assert.deepEqual(course.files, []);
+  assert.deepEqual(course.repositories, []);
+  assert.deepEqual(course.aliases, ["课程甲别名"]);
+  assert.deepEqual(course.majors.map((item) => item.occurrenceId), ["new"]);
+  assert.equal(details.get("SITE-A")!.repoId, "site-view-repository");
+  assert.equal(details.get("REAL")!.name, "考试周");
+  assert.equal(details.has("RAW-EVENT"), false);
+  assert.deepEqual(index.calendar.map((event) => event.name), names);
+  assert.deepEqual(index.occurrences.map((record) => record.courseCode), ["SITE-A", "SITE-B", "PENDING", "REAL"]);
+  view.repositories.push({ repo_id: "bad-binding", course_codes: ["PENDING"] });
+  assert.throws(() => buildCourseCatalog(view), /待资源课程/);
+});
+
 test("仓库视图仅读取资料树所需字段，跳过无关分片但不放松选中分片校验", (t) => {
   const { save, shard } = storage(t);
   const missing = { $fireworks_shards: 1, kind: "array", parts: [{ sha256: "f".repeat(64), bytes: 2 }] };
