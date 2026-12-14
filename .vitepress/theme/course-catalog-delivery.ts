@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { cp, mkdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -103,6 +103,8 @@ export async function publishPreparedCourseCatalog(outDir: string, mpa: boolean)
     await cp(path.join(prepared.directory, "course-plans"), path.join(outDir, "course-plans"), { recursive: true });
     await cp(path.join(prepared.directory, "course-titles"), path.join(outDir, "course-titles"), { recursive: true });
     await cp(path.join(prepared.directory, "resource-tree"), path.join(outDir, "resource-tree"), { recursive: true });
+    // Keep the mutable release manifest outside the versioned tree route.
+    await rename(path.join(outDir, "resource-tree/resource-build-meta.json"), path.join(outDir, "resource-build-meta.json"));
     if (!mpa) await cp(path.join(prepared.directory, "course-details"), path.join(outDir, "course-details"), { recursive: true });
   } finally { delete buildState[buildStateKey]; await rm(prepared.directory, { recursive: true, force: true }); }
 }

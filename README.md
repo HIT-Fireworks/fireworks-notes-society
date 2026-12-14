@@ -93,6 +93,8 @@ fireworks-notes-society/
 
 资料使用预设中文分类：`教材/`、`笔记/`、`课件/`、`试卷/`、`作业/`、`实验/`、`软件/`、`教程/`、`模板/`、`项目/`、`其他/`。只创建有实际文件的分类，不添加空目录占位文件。维护者不得自行新增根级分类；确有新分类需要时，先统一修改管理规则。仓库根目录仅保留 README、LICENSE、repository.toml 和必要配置；软件包、代码项目、多文件文档在分类内保留完整结构。
 
+多课程仓可在资料分类下按教务课程名称建二级目录，例如 `实验/大学物理实验/报告.pdf` 和 `实验/基础物理实验/报告.pdf`。两门课共用的指南可直接放在 `实验/` 下，只存一份。二级目录只用于浏览，不改变资料归属或课程路由。
+
 受控仓库集合与课程绑定以同步的 Registry 快照为准；当前快照完整维护 3,857 个原始文件（9,159,380,782 字节）的迁移来源证据，现行文件以各资料仓真实 Git Tree 为准。资料及模板仓不运行独立 CI；Registry 集中核验分片、课程绑定、教学计划索引和仓库路由；主站代码检查及管理工具测试只在相应 PR 或手动验收时运行，Windows 包仅按发布 Tag 或手动打包。
 
 ```sh
@@ -117,7 +119,7 @@ bun run docs:build
 
 同步命令先取得固定 commit，校验版本、课程绑定、教学计划索引和递归分片，并核对同一提交的分类发布门禁与漂移报告。未通过或不支持的分类快照不得替换旧输入。同步在替换旧 manifest 前更新页面范围，再原样导入 manifest、topology、仓库路由及依赖分片。`config/resource-page-scopes.v1.json` 保存稳定范围，`config/resource-page-repositories.v1.json` 是当前仓库映射；二者与快照一起提交。
 
-`data/registry-source.v1.json` 记录实际 Registry commit、generation 与三个根输入的 SHA-256；相同输入重复同步不写入时间戳，也不重写未变化文件。构建缓存和公开构建信息携带该来源，避免相同仓库集合下的重新归仓被旧缓存掩盖。公开 `/resource-tree/resource-build-meta.json` 还以 `siteCommit` 标明网站实际构建提交。离线复用已固定的 checkout 时可传入 `--registry-root <路径> --ref <完整 SHA>`。
+`data/registry-source.v1.json` 记录实际 Registry commit、generation 与三个根输入的 SHA-256；相同输入重复同步不写入时间戳，也不重写未变化文件。构建缓存和公开构建信息携带该来源，避免相同仓库集合下的重新归仓被旧缓存掩盖。[线上构建信息](https://fireworks.jwyihao.top/resource-build-meta.json)中的 `siteCommit` 标明网站实际构建提交。离线复用已固定的 checkout 时可传入 `--registry-root <路径> --ref <完整 SHA>`。
 
 每日任务先同步 Registry 和页面范围，再比较线上来源、网站 `siteCommit` 与资料仓 head。只要 Registry 输入变化、线上 Registry 来源或网站提交落后，或任一资料仓 head 未部署，就刷新并共同提交快照、页面范围、来源凭据和 Tree 缓存，由 EdgeOne 触发生产构建；已提交输入均无变化而线上仍落后时以空提交重试部署。仅修改手写页面或站点代码后的部署失败也会在每日任务中重试。
 

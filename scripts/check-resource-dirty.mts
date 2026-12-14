@@ -89,7 +89,7 @@ export async function checkResourceDirty({
   const registry = await readRegistrySource(root);
   let built: BuildMeta = {};
   try {
-    const response = await fetcher(`${siteOrigin}/resource-tree/resource-build-meta.json`, {
+    const response = await fetcher(`${siteOrigin}/resource-build-meta.json`, {
       headers: { "Cache-Control": "no-cache" },
       signal: AbortSignal.timeout(30_000),
     });
