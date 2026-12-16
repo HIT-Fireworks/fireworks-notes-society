@@ -99,10 +99,11 @@ function initCourseDetail() {
   const table = shell.querySelector<HTMLTableElement>("[data-offerings-table]");
   const tbody = table?.tBodies[0];
   const allRows = tbody ? Array.from(tbody.rows) : [];
+  const cellText = (row: HTMLTableRowElement, index: number) => row.cells[index]?.textContent?.trim() ?? "";
   const remembered = readRememberedPlan();
 
   if (remembered) {
-    const matchedRows = allRows.filter((row) => row.dataset.planId === remembered.id);
+    const matchedRows = allRows.filter((row) => row.dataset.p === remembered.id);
     const planCard = shell.querySelector<HTMLElement>("[data-current-plan-card]");
     const planTitle = shell.querySelector<HTMLElement>("[data-current-plan-title]");
     const planRowsEl = shell.querySelector<HTMLElement>("[data-current-plan-rows]");
@@ -115,7 +116,7 @@ function initCourseDetail() {
         planRowsEl.replaceChildren(
           ...matchedRows.map((row) => {
             row.dataset.isMyPlan = "true";
-            const exact = byOccurrence?.get(row.dataset.occurrenceId ?? "");
+            const exact = byOccurrence?.get(row.dataset.o ?? "");
             const credit = exact?.credit !== undefined ? `${exact.credit} 学分` : table.dataset.defaultCredit ? `${table.dataset.defaultCredit} 学分` : "见计划详情";
             const hours = exact?.totalHours !== undefined ? `${exact.totalHours} 学时` : table.dataset.defaultHours ? `${table.dataset.defaultHours} 学时` : "见计划详情";
             const nature = exact?.courseNature || table.dataset.defaultNature || "见计划详情";
@@ -123,12 +124,12 @@ function initCourseDetail() {
             const wrap = document.createElement("div");
             wrap.className = "plan-match-row";
             const cells: Array<[string, string]> = [
-              ["推荐学期", row.dataset.term || "未标注"],
+              ["推荐学期", cellText(row, 5) || "未标注"],
               ["学分", credit],
               ["总学时", hours],
               ["课程性质", nature],
               ["考核方式", assessment],
-              ["安排来源", row.dataset.section || "未标注"],
+              ["安排来源", cellText(row, 4) || "未标注"],
             ];
             for (const [label, value] of cells) {
               const cell = document.createElement("div");
@@ -172,6 +173,12 @@ function initCourseDetail() {
   const controls = shell.querySelector<HTMLElement>("[data-offerings-controls]");
   if (controls && tbody && allRows.length) {
     const orderedRows = Array.from(tbody.rows);
+    const rowMeta = orderedRows.map((row) => ({
+      row,
+      cohort: cellText(row, 1),
+      school: cellText(row, 2),
+      searchText: `${cellText(row, 3)} ${cellText(row, 2)}`.toLowerCase(),
+    }));
     const cohortSel = controls.querySelector<HTMLSelectElement>("[data-filter-cohort]");
     const schoolSel = controls.querySelector<HTMLSelectElement>("[data-filter-school]");
     const majorInput = controls.querySelector<HTMLInputElement>("[data-filter-major]");
@@ -179,6 +186,16 @@ function initCourseDetail() {
     const resetBtn = controls.querySelector<HTMLButtonElement>("[data-filter-reset]");
     const moreWrap = shell.querySelector<HTMLElement>("[data-offerings-more-wrap]");
     const moreBtn = shell.querySelector<HTMLButtonElement>("[data-offerings-more]");
+
+    if (cohortSel && cohortSel.options.length <= 1) {
+      const cohorts = Array.from(new Set(rowMeta.map((m) => m.cohort).filter(Boolean))).sort((a, b) => b.localeCompare(a, "zh-CN"));
+      for (const value of cohorts) cohortSel.add(new Option(value, value));
+    }
+    if (schoolSel && schoolSel.options.length <= 1) {
+      const schools = Array.from(new Set(rowMeta.map((m) => m.school).filter(Boolean))).sort((a, b) => a.localeCompare(b, "zh-CN"));
+      for (const value of schools) schoolSel.add(new Option(value, value));
+    }
+
     let expanded = false;
     const collapsedCap = 12;
 
@@ -188,13 +205,13 @@ function initCourseDetail() {
       const q = (majorInput?.value ?? "").trim().toLowerCase();
       const active = Boolean(cohort || school || q);
       const matched: HTMLTableRowElement[] = [];
-      for (const row of orderedRows) {
+      for (const entry of rowMeta) {
         const hit =
-          (!cohort || row.dataset.cohort === cohort) &&
-          (!school || row.dataset.school === school) &&
-          (!q || `${row.dataset.major ?? ""} ${row.dataset.majorCode ?? ""} ${row.dataset.school ?? ""}`.toLowerCase().includes(q));
-        if (hit) matched.push(row);
-        row.hidden = true;
+          (!cohort || entry.cohort === cohort) &&
+          (!school || entry.school === school) &&
+          (!q || entry.searchText.includes(q));
+        if (hit) matched.push(entry.row);
+        entry.row.hidden = true;
       }
       const limit = expanded || matched.length <= 20 ? matched.length : collapsedCap;
       for (let i = 0; i < limit; i++) matched[i].hidden = false;

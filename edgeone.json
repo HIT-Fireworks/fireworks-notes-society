@@ -1,5 +1,5 @@
 {
-  "buildCommand": "bun run docs:build && mkdir -p .edgeone && test ! -e .edgeone/assets && mv .vitepress/dist .edgeone/assets",
+  "buildCommand": "bun run docs:build && if [ -n \"$EO_PAGES_COMMIT_SHA\" ]; then rm -rf -- node_modules .vitepress/cache; fi && mkdir -p .edgeone && test ! -e .edgeone/assets && mv .vitepress/dist .edgeone/assets",
   "installCommand": "bun install --frozen-lockfile",
   "outputDirectory": ".edgeone/assets",
   "nodeVersion": "22.11.0",

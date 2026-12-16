@@ -81,8 +81,6 @@ const hasMultiplePlansValues =
   course.courseNatures.length > 1 ||
   course.assessmentMethods.length > 1;
 
-const distinctCohorts = Array.from(new Set(course.majors.map((item) => planIdentity(item)))).sort((a, b) => b.localeCompare(a, "zh-CN"));
-const distinctSchools = Array.from(new Set(course.majors.map((item) => arrangementPlan(item).school || "未标注"))).sort((a, b) => a.localeCompare(b, "zh-CN"));
 
 const tocSections = [
   { id: "section-overview", label: "简介" },
@@ -261,14 +259,12 @@ const tocSections = [
                 <span>年级 / 版本</span>
                 <select data-filter-cohort aria-label="按年级或版本筛选安排">
                   <option value="">全部年级 / 版本</option>
-                  <option v-for="cohort in distinctCohorts" :key="cohort" :value="cohort">{{ cohort }}</option>
                 </select>
               </label>
               <label class="offerings-field">
                 <span>培养学院</span>
                 <select data-filter-school aria-label="按培养学院筛选安排">
                   <option value="">全部培养学院</option>
-                  <option v-for="school in distinctSchools" :key="school" :value="school">{{ school }}</option>
                 </select>
               </label>
               <label class="offerings-field offerings-search">
@@ -303,15 +299,8 @@ const tocSections = [
                   <tr
                     v-for="item in course.majors"
                     :key="item.occurrenceId"
-                    :data-occurrence-id="item.occurrenceId"
-                    :data-plan-id="arrangementPlan(item).id"
-                    :data-cohort="planIdentity(item)"
-                    :data-school="arrangementPlan(item).school || '未标注'"
-                    :data-major="majorLabel(item)"
-                    :data-major-code="arrangementPlan(item).majorCode || ''"
-                    :data-source="sourceLabel(arrangementPlan(item).sourceKind)"
-                    :data-term="readableTerm(item.term)"
-                    :data-section="sectionLabel(item)"
+                    :data-p="arrangementPlan(item).id"
+                    :data-o="item.occurrenceId"
                   >
                     <td data-label="来源">
                       {{ sourceLabel(arrangementPlan(item).sourceKind) }}
