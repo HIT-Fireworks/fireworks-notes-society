@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { getCourseCatalogDirectory } from "./course-catalog-delivery";
 import { detailHref, siteOrigin } from "./course-location";
@@ -46,7 +46,8 @@ interface BuildMetaFile {
   repositories?: Record<string, { commit?: string; treeSha?: string }>;
 }
 
-const root = path.resolve(import.meta.dirname, "../..");
+const candidateRoot = path.resolve(import.meta.dirname, "../..");
+const root = existsSync(path.join(candidateRoot, "data/registry-source.v1.json")) ? candidateRoot : process.cwd();
 
 function readJsonSafe<T>(filePath: string): T | undefined {
   try {
