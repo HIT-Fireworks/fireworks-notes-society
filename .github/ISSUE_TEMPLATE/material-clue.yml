@@ -1,0 +1,53 @@
+name: 补课程资料 / 提交资料线索
+description: 为某门课程补充笔记、试卷、课件、教材线索或申请建仓（免本地 Git）
+title: "[资料线索] "
+labels: ["materials"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        如果该课程已有资料仓，也可以在课程详情页点击「网页上传资料」直接上传文件。若涉及版权下架或隐私删除，请勿在此填写个人信息，改用站点 `/privacy/#copyright` 非公开渠道。
+  - type: input
+    id: course-code
+    attributes:
+      label: 课程代码
+      placeholder: 例如 22MA15023
+    validations:
+      required: true
+  - type: input
+    id: course-name
+    attributes:
+      label: 课程名称
+      placeholder: 例如 代数与几何x
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: 资料分类
+      options:
+        - 笔记
+        - 试卷
+        - 课件
+        - 教材
+        - 作业
+        - 实验
+        - 软件
+        - 教程
+        - 模板
+        - 项目
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: scope
+    attributes:
+      label: 适用年级、学期或版本
+      placeholder: 例如 2025 秋 / 工科 A 类 / 含参考答案
+  - type: textarea
+    id: details
+    attributes:
+      label: 资料说明与来源授权
+      placeholder: 简述资料内容、是否原创或来源出处。请勿填写学号、手机号等个人隐私信息。
+    validations:
+      required: true

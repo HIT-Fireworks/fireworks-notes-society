@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from "vue";
-import { consumeArrival, detailHref as courseLink, fromCatalog } from "../course-location";
+import { consumeArrival, detailHref as courseLink, feedbackHref, fromCatalog, saveRememberedPlan } from "../course-location";
 import { compareCredit, emptyFacets, facetChoices, matchesOffering } from "../course-filters";
 import { searchCourses } from "../course-search";
 import RelatedTitles from "./RelatedTitles.vue";
@@ -71,6 +71,7 @@ const facets = ref(emptyFacets());
 const planFacets = ref(emptyFacets());
 const choices = computed(() => facetChoices(catalog.filterRows));
 const planFiltersOpen = ref(false);
+const showMissingList = ref(false);
 const planColleges = computed(() => Array.from(new Set(
   planRecords.value?.occurrences.flatMap((item) => item.offeringCollege ? [item.offeringCollege] : []),
 )));
@@ -234,6 +235,52 @@ const planGroups = computed(() => {
     .filter((group) => group.courses.length || group.calendar?.length);
 });
 
+const planSummary = computed(() => {
+  const plan = selectedPlan.value;
+  const records = planRecords.value;
+  if (!plan || !records) return undefined;
+  const scoped = selectedTerm.value === "all"
+    ? records.occurrences
+    : records.occurrences.filter((o) => o.term === selectedTerm.value);
+  const seenCourses = new Map<string, { course: CourseCatalogCourse; occurrence: CourseCatalogOccurrence }>();
+  const requiredCreditByCode = new Map<string, number>();
+  const mainCreditByCode = new Map<string, number>();
+  let hasExclusiveModules = false;
+  for (const occ of scoped) {
+    const course = courseByCode.get(occ.courseCode);
+    if (!course) continue;
+    if (!seenCourses.has(course.code)) seenCourses.set(course.code, { course, occurrence: occ });
+    const isExclusive = occ.sourceSection === "execution-module" || (Boolean(occ.directionKey) && occ.directionKey !== "0");
+    if (isExclusive) {
+      hasExclusiveModules = true;
+      continue;
+    }
+    if (occ.credit !== undefined) {
+      if (!mainCreditByCode.has(course.code)) mainCreditByCode.set(course.code, occ.credit);
+      if (occ.courseNature?.includes("必修") && !requiredCreditByCode.has(course.code)) {
+        requiredCreditByCode.set(course.code, occ.credit);
+      }
+    }
+  }
+  const uniqueEntries = Array.from(seenCourses.values());
+  const missingCourses = uniqueEntries
+    .filter((entry) => !entry.course.hasMaterial)
+    .sort((a, b) => a.occurrence.term.localeCompare(b.occurrence.term, "zh-CN") || a.course.name.localeCompare(b.course.name, "zh-CN"));
+  const sum = (values: Iterable<number>) => Math.round(Array.from(values).reduce((acc, n) => acc + n, 0) * 10) / 10;
+  const totalCourses = uniqueEntries.length;
+  const materialCourses = totalCourses - missingCourses.length;
+  return {
+    totalCourses,
+    materialCourses,
+    coveragePercent: totalCourses ? Math.round((materialCourses / totalCourses) * 100) : 0,
+    requiredCredits: sum(requiredCreditByCode.values()),
+    hasRequiredCredits: requiredCreditByCode.size > 0,
+    mainCredits: sum(mainCreditByCode.values()),
+    hasMainCredits: mainCreditByCode.size > 0,
+    hasExclusiveModules,
+    missingCourses,
+  };
+});
 const searchOptions = computed<SearchOptions>(() => ({
   offeringCollege: offeringCollege.value || undefined,
   school: trainingSchool.value || undefined,
@@ -291,6 +338,7 @@ watch([selectedPlanId, planReload], async ([planId], _previous, onCleanup) => {
   if (!restoring && planId !== _previous?.[0]) {
     selectedTerm.value = "all";
     planFacets.value = emptyFacets();
+    showMissingList.value = false;
   }
   planRecords.value = undefined;
   planError.value = "";
@@ -317,6 +365,20 @@ watch([selectedPlanId, planReload], async ([planId], _previous, onCleanup) => {
       if (mode.value === "plan") void restoreScroll();
     }
   }
+});
+watch([selectedPlan, selectedTerm], ([plan, term]) => {
+  if (!plan || restoring) return;
+  saveRememberedPlan({
+    id: plan.id,
+    sourceKind: plan.sourceKind,
+    identity: plan.sourceKind === "execution" ? plan.entryCohort : plan.planVersion,
+    departmentCode: plan.departmentCode,
+    school: plan.school,
+    majorCode: plan.majorCode,
+    majorName: plan.majorFullName || plan.majorName || plan.majorCode,
+    programType: plan.programType || undefined,
+    term,
+  });
 });
 watch(
   [keyword, offeringCollege, trainingSchool, searchTerm, materialFilter, facets],
@@ -355,6 +417,19 @@ onMounted(async () => {
   if (arrival) {
     mode.value = arrival.plan ? "plan" : "search";
     keyword.value = arrival.keyword ?? "";
+    if (arrival.plan && arrival.planId) {
+      const matchedPlan = catalog.plans.find((p) => p.id === arrival.planId);
+      if (matchedPlan) {
+        restoring = true;
+        selectedSource.value = matchedPlan.sourceKind;
+        selectedPlanIdentity.value = matchedPlan.sourceKind === "execution" ? matchedPlan.entryCohort : matchedPlan.planVersion;
+        selectedDepartment.value = departmentValue(matchedPlan);
+        selectedPlanId.value = matchedPlan.id;
+        selectedTerm.value = arrival.term && (arrival.term === "all" || matchedPlan.terms.includes(arrival.term)) ? arrival.term : "all";
+        await nextTick();
+        restoring = false;
+      }
+    }
   } else if (saved) {
     restoring = true;
     const values = JSON.parse(saved.values);
@@ -815,6 +890,67 @@ const searchTermOptions = computed(() =>
             />
           </label>
         </div>
+        <div v-if="planSummary && planSummary.totalCourses" class="plan-summary-strip" aria-label="当前计划统计">
+          <div class="summary-metric">
+            <span>去重课程</span>
+            <strong>{{ planSummary.totalCourses }} 门</strong>
+          </div>
+          <div class="summary-metric">
+            <span>{{ planSummary.hasRequiredCredits ? "必修学分小计" : "课程学分小计" }}</span>
+            <strong>{{ planSummary.hasRequiredCredits ? planSummary.requiredCredits : planSummary.mainCredits }} 学分</strong>
+            <small v-if="planSummary.hasExclusiveModules">互斥模块 / 方向不重复计入</small>
+          </div>
+          <div class="summary-metric summary-coverage">
+            <span>资料覆盖</span>
+            <strong>{{ planSummary.materialCourses }} / {{ planSummary.totalCourses }} 门（{{ planSummary.coveragePercent }}%）</strong>
+            <div class="coverage-bar" aria-hidden="true"><span :style="{ width: `${planSummary.coveragePercent}%` }" /></div>
+          </div>
+          <div v-if="planSummary.missingCourses.length" class="summary-action">
+            <button
+              type="button"
+              class="missing-toggle"
+              :aria-expanded="showMissingList"
+              aria-controls="plan-missing-materials"
+              @click="showMissingList = !showMissingList"
+            >
+              <i class="pi pi-list-check" aria-hidden="true" />
+              本计划缺资料清单（{{ planSummary.missingCourses.length }} 门）
+            </button>
+          </div>
+        </div>
+        <section
+          v-if="showMissingList && planSummary?.missingCourses.length"
+          id="plan-missing-materials"
+          class="missing-materials-panel"
+          aria-label="本计划缺资料清单"
+        >
+          <div class="missing-panel-head">
+            <div>
+              <h3>本计划缺资料清单（{{ planSummary.missingCourses.length }} 门）</h3>
+              <p>以下课程在当前所选范围尚未收录资料，欢迎点击直接提交线索或前往详情页上传。</p>
+            </div>
+            <button type="button" class="text-button" @click="showMissingList = false">收起清单</button>
+          </div>
+          <ul class="missing-course-list">
+            <li v-for="entry in planSummary.missingCourses" :key="entry.course.code">
+              <div class="missing-course-info">
+                <a :href="courseLink(entry.course.code)" class="missing-course-name">{{ entry.course.name }}</a>
+                <span class="missing-course-meta">
+                  <span class="course-code">{{ entry.course.code }}</span>
+                  <span>{{ readableTerm(entry.occurrence.term) }}</span>
+                  <span v-if="entry.occurrence.credit !== undefined">{{ entry.occurrence.credit }} 学分</span>
+                  <span v-if="entry.occurrence.courseNature">{{ entry.occurrence.courseNature }}</span>
+                </span>
+              </div>
+              <a
+                class="missing-contribute-btn"
+                :href="feedbackHref(entry.course)"
+                target="_blank"
+                rel="noopener noreferrer"
+              >去补资料</a>
+            </li>
+          </ul>
+        </section>
         <div v-if="planRecords?.occurrences.length" class="plan-filter-actions">
           <button type="button" class="filter-toggle" :aria-expanded="planFiltersOpen" aria-controls="plan-course-filters" @click="planFiltersOpen = !planFiltersOpen">
             <i class="pi pi-sliders-h" aria-hidden="true" /> 筛选与排序
@@ -1638,6 +1774,165 @@ p.plan-note {
     display: block;
     width: 100%;
     margin-top: 16px;
+  }
+  .plan-summary-strip {
+    grid-template-columns: 1fr;
+  }
+  .missing-course-list li {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+.plan-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 12px;
+  align-items: center;
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: var(--vp-c-bg-soft);
+}
+.summary-metric {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.summary-metric span {
+  font-size: 12.5px;
+  color: var(--vp-c-text-2);
+}
+.summary-metric strong {
+  font-size: 16px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.summary-metric small {
+  font-size: 11.5px;
+  color: var(--vp-c-text-3);
+}
+.coverage-bar {
+  height: 5px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: var(--vp-c-divider);
+  overflow: hidden;
+}
+.coverage-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--vp-c-brand-1);
+}
+.missing-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--vp-c-brand-1) 40%, var(--vp-c-divider));
+  background: var(--vp-c-bg);
+  color: var(--vp-c-brand-1);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.missing-toggle:hover,
+.missing-toggle[aria-expanded="true"] {
+  background: var(--vp-c-brand-soft);
+  border-color: var(--vp-c-brand-1);
+}
+.missing-materials-panel {
+  margin: 0 0 20px;
+  padding: 16px 18px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: var(--vp-c-bg-soft);
+}
+.missing-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.missing-panel-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+.missing-panel-head p {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--vp-c-text-2);
+}
+.missing-course-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 360px;
+  overflow-y: auto;
+  border-top: 1px solid var(--vp-c-divider);
+}
+.missing-course-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+.missing-course-list li:last-child {
+  border-bottom: 0;
+}
+.missing-course-info {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.missing-course-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+  text-decoration: none;
+}
+.missing-course-name:hover {
+  color: var(--vp-c-brand-1);
+  text-decoration: underline;
+}
+.missing-course-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12.5px;
+  color: var(--vp-c-text-2);
+}
+.missing-contribute-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg);
+  color: var(--vp-c-brand-1);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.missing-contribute-btn:hover {
+  border-color: var(--vp-c-brand-1);
+}
+@media (max-width: 960px) {
+  .plan-summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .summary-action {
+    grid-column: 1 / -1;
   }
 }
 </style>

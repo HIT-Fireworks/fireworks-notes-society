@@ -26,6 +26,16 @@ export function pageMetadata(directory: CourseCatalogDirectory) {
       name = "友站与其他资源"; description = "发现与哈工大相关的学习资源和开放项目。";
     } else if (path === "/lessons/") {
       name = "全部资料"; description = "查找课程笔记、教材、作业、课程设计和专题资料。";
+    } else if (path === "/contribute/") {
+      name = "参与贡献与投稿指南"; description = "无需本地 Git，直接通过网页上传课程笔记、试卷、课件或提交教学安排与网页纠错。";
+    } else if (path === "/help/") {
+      name = "使用帮助与常见问题"; description = "解答找不到课、两套教学计划区别、校园网下载原因以及免 Git 投稿流程。";
+    } else if (path === "/about/") {
+      name = "关于薪火笔记社"; description = "了解薪火笔记社的数据来源、开源架构、贡献者致谢与许可协议。";
+    } else if (path === "/privacy/") {
+      name = "隐私说明与版权反馈"; description = "说明本站本地偏好存储、网络访问边界、内容许可与非公开版权下架反馈渠道。";
+    } else if (path === "/updates/") {
+      name = "近期更新与 RSS 订阅"; description = "查看最新课程资料仓库更新、教学计划修订记录并订阅 RSS。";
     } else if (path === "/404") {
       name = "未找到页面"; description = "找不到课程？核对课号、搜索课程或报告缺失链接。";
     } else if (name === brand) {

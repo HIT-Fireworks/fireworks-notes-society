@@ -1,0 +1,33 @@
+name: 教学安排与课表纠错
+description: 反馈教学计划缺课、学分/学期/性质/考核方式差异或专项计划标识问题
+title: "[教学安排纠错] "
+labels: ["curriculum"]
+body:
+  - type: input
+    id: cohort
+    attributes:
+      label: 入学年级或方案版本
+      placeholder: 例如 2026 级执行教学计划 / 2022 版培养方案
+    validations:
+      required: true
+  - type: input
+    id: major
+    attributes:
+      label: 培养学院与专业（含专业代码）
+      placeholder: 例如 机电工程学院 · 01044 智能装备与系统（强基计划）
+    validations:
+      required: true
+  - type: input
+    id: course
+    attributes:
+      label: 涉及课号与课名
+      placeholder: 例如 22MA15023 代数与几何x
+    validations:
+      required: true
+  - type: textarea
+    id: diff
+    attributes:
+      label: 具体差异与核对依据
+      placeholder: 请描述页面显示内容与官方教务系统的差异（如缺课、学分、学期、必修/选修或考核方式），请勿贴出含学号的个人截图。
+    validations:
+      required: true

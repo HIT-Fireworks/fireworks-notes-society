@@ -88,6 +88,7 @@ export interface CourseRepositoryCoverage {
   courseCodeCount: number;
   courseNameCount?: number;
   courseNamePreview: string[];
+  otherCodes?: Array<{ code: string; name: string }>;
   fileCount: number;
   bytes: number;
   categories: Array<{ name: string; count: number }>;
@@ -353,7 +354,15 @@ export function buildCourseCatalog(manifest: CourseCatalogManifestData): {
     const majors = records.map((record) => {
       const occurrence = occurrenceByRecord.get(record);
       const planIndex = occurrence ? detailPlanIndex.get(occurrence.planId) : undefined;
-      return occurrence && planIndex !== undefined ? { planIndex, occurrenceId: occurrence.id, term: occurrence.term, sourceSection: occurrence.sourceSection, moduleId: occurrence.moduleId, directionKey: occurrence.directionKey } : undefined;
+      if (!occurrence || planIndex === undefined) return undefined;
+      return {
+        planIndex,
+        occurrenceId: occurrence.id,
+        term: occurrence.term,
+        ...(occurrence.sourceSection !== undefined ? { sourceSection: occurrence.sourceSection } : {}),
+        ...(occurrence.moduleId !== undefined ? { moduleId: occurrence.moduleId } : {}),
+        ...(occurrence.directionKey !== undefined ? { directionKey: occurrence.directionKey } : {}),
+      };
     }).filter((item): item is NonNullable<typeof item> => Boolean(item)).sort((a, b) => a.planIndex - b.planIndex || semesterOrder(a.term) - semesterOrder(b.term) || a.occurrenceId.localeCompare(b.occurrenceId));
     const identity = identities.get(code) ?? { name: code, aliases: [] };
     const summary: CourseCatalogCourse = {
@@ -366,10 +375,16 @@ export function buildCourseCatalog(manifest: CourseCatalogManifestData): {
       ...(pendingResources.has(code) ? { resourceStatus: "pending_resources" } : { repoId }),
     };
     courses.push(summary);
+    const siblingCodes = repoId ? Array.from(codesByRepo.get(repoId) ?? [])
+      .filter((member) => member !== code)
+      .sort((a, b) => a.localeCompare(b))
+      .slice(0, 16)
+      .map((member) => ({ code: member, name: identities.get(member)?.name ?? member })) : [];
     const repository = repoId && snapshot ? [{
       repoId,
       githubUrl: `https://github.com/HIT-Fireworks/${repoId}`,
       ...coverageByRepo.get(repoId) ?? { courseCodeCount: 1, courseNamePreview: [] },
+      ...(siblingCodes.length ? { otherCodes: siblingCodes } : {}),
       fileCount: stats.fileCount, bytes: stats.bytes, categories: stats.categories,
       commit: snapshot.commit, treeSha: snapshot.treeSha,
     }] : [];

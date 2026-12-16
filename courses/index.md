@@ -6,7 +6,7 @@ pageClass: course-catalog-page
 head:
   - - script
     - type: module
-      src: /assets/course-explorer.js?v=18
+      src: /assets/course-explorer.js?v=19
 ---
 
 <script setup lang="ts">

@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 零基础投稿指南（网页上传，免本地 Git）
+    url: https://fireworks.jwyihao.top/contribute/
+    about: 查阅 4 步网页直传资料教程与 11 个标准中文目录规范。
+  - name: 使用帮助与常见问题
+    url: https://fireworks.jwyihao.top/help/
+    about: 查看找不到课、两套教学计划区别与校园网访问说明。
+  - name: 版权与隐私下架反馈（非公开渠道）
+    url: https://fireworks.jwyihao.top/privacy/#copyright
+    about: 请勿在公开 Issue 中暴露身份证明或个人联系方式，点击查看非公开申诉与下架流程。

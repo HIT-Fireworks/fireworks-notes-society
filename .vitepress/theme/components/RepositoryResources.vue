@@ -207,6 +207,14 @@ function guardLink(event: MouseEvent) {
   retryDownload();
 }
 function readableBytes(bytes: number) { if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`; if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(2)} MB`; if (bytes >= 1024) return `${(bytes / 1024).toFixed(2)} KB`; return `${bytes} B`; }
+function fileIconClass(name: string) {
+  const kind = previewKind(name);
+  if (kind === "pdf") return "pi pi-file-pdf";
+  if (kind === "image") return "pi pi-image";
+  if (kind === "archive") return "pi pi-box";
+  if (kind === "markdown" || kind === "text") return "pi pi-file-edit";
+  return "pi pi-file";
+}
 </script>
 
 <template>
@@ -232,7 +240,7 @@ function readableBytes(bytes: number) { if (bytes >= 1024 ** 3) return `${(bytes
               <span class="entry-text">{{ node.data.name }}<small class="mobile-file-size">{{ readableBytes(node.data.size) }}</small></span>
             </button>
             <button v-else type="button" class="entry-name" :title="node.data.path" @click="openDownload(node.data.file)">
-              <i class="pi pi-file" aria-hidden="true" />
+              <i :class="['file-type-icon', fileIconClass(node.data.name)]" aria-hidden="true" />
               <span class="entry-text">{{ node.data.name }}<small class="mobile-file-size">{{ readableBytes(node.data.size) }}</small></span>
             </button>
           </div>
@@ -251,7 +259,17 @@ function readableBytes(bytes: number) { if (bytes >= 1024 ** 3) return `${(bytes
     </TreeTable>
     <p v-else class="materials-empty">{{ query.trim() ? '没有匹配的文件，请调整搜索条件。' : '暂无资料，当前资料仓库还没有可展示的文件。' }}</p>
     <Dialog v-model:visible="downloadDialogVisible" modal :header="preview ? '预览资料' : '下载资料'" :style="{ width: preview ? 'min(930px, calc(100vw - 16px))' : 'min(560px, calc(100vw - 32px))' }">
-      <p class="file-caption">{{ selectedFile?.name }}</p>
+      <div v-if="selectedFile" class="dialog-file-bar">
+        <p class="file-caption">{{ selectedFile.name }}<small class="file-caption-size"> · {{ readableBytes(selectedFile.size) }}</small></p>
+        <div class="dialog-quick-actions">
+          <button v-if="!preview && previewKind(selectedFile.name) && downloadState === 'ready'" type="button" class="dialog-chip" @click="preview = true">
+            <i class="pi pi-eye" aria-hidden="true" /> 在线预览
+          </button>
+          <button type="button" class="dialog-chip" @click="copyFileLink(selectedFile)">
+            <i class="pi pi-link" aria-hidden="true" /> 复制定位链接
+          </button>
+        </div>
+      </div>
       <p v-if="downloadState === 'checking'" role="status">正在检查当前连接是否可访问校园网资源…</p>
       <div v-else-if="downloadState === 'ready' && selectedFile" class="download-options">
         <FilePreview v-if="preview && previewSignal" :key="fileKey(selectedFile)" :file="selectedFile" :start-page="previewPage" :signal="previewSignal" />
@@ -284,27 +302,34 @@ function readableBytes(bytes: number) { if (bytes >= 1024 ** 3) return `${(bytes
 .download-option:hover { border-color:var(--vp-c-brand-1); }
 .download-option span { display:grid; gap:.25rem; min-width:0; }
 .download-option small { color:var(--vp-c-text-2); }
-.file-caption { overflow-wrap:anywhere; font-size:14px; margin-bottom:10px; }
-.original-download { padding:12px; color:var(--vp-c-brand-1); }
+.dialog-file-bar { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+.file-caption { overflow-wrap:anywhere; font-size:14.5px; font-weight:550; margin:0; flex:1 1 14rem; }
+.file-caption-size { color:var(--vp-c-text-2); font-weight:400; font-variant-numeric:tabular-nums; }
+.dialog-quick-actions { display:flex; gap:6px; flex-wrap:wrap; }
+.dialog-chip { display:inline-flex; align-items:center; gap:6px; min-height:40px; padding:0 12px; border:1px solid var(--vp-c-divider); border-radius:8px; background:var(--vp-c-bg-soft); color:var(--vp-c-brand-1); font-size:13px; cursor:pointer; }
+.dialog-chip:hover { border-color:var(--vp-c-brand-1); }
+.original-download { min-height:44px; padding:10px 14px; border-radius:8px; border:1px solid var(--vp-c-divider); background:var(--vp-c-bg-soft); color:var(--vp-c-brand-1); font-weight:550; cursor:pointer; }
+.original-download:hover { border-color:var(--vp-c-brand-1); }
 .select-visible, .file-row, .file-actions { display:flex; gap:10px; align-items:center; }
-.select-visible { width:fit-content; font-size:14px; min-height:40px; }
+.select-visible { width:fit-content; font-size:14px; min-height:44px; cursor:pointer; }
 .file-row input, .select-visible input { width:18px; height:18px; flex-shrink:0; accent-color:var(--vp-c-brand-1); }
 .file-actions { gap:0; justify-content:flex-end; }
 .file-actions button { width:44px; height:44px; color:var(--vp-c-brand-1); border-radius:8px; }
 .file-actions button:hover { background:var(--vp-c-bg-soft); }
 .resource-tree :deep(table) { table-layout:fixed; width:100%; }
-.resource-tree :deep(th:nth-child(2)), .resource-tree :deep(td:nth-child(2)) { width:110px; white-space:nowrap; }
+.resource-tree :deep(th:nth-child(2)), .resource-tree :deep(td:nth-child(2)) { width:110px; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .resource-tree :deep(th:last-child), .resource-tree :deep(td:last-child) { width:160px; }
 .entry-name { min-height:44px; flex:1; }
-.file-row:has(.pi-file) { padding-left:16px; }
+.file-row:has(.file-type-icon) { padding-left:16px; }
 @media (max-width:640px) {
   .resource-tree :deep(th:nth-child(2)), .resource-tree :deep(td:nth-child(2)) { display:none; }
-  .resource-tree :deep(th:last-child), .resource-tree :deep(td:last-child) { width:134px; padding-inline:0; }
+  .resource-tree :deep(th:last-child), .resource-tree :deep(td:last-child) { width:136px; padding-inline:0; }
   .resource-tree :deep(td:first-child) { padding-inline:2px; }
   .file-row { gap:6px; }
-  .file-row:has(.pi-file) { padding-left:0; }
-  .entry-name .pi-file { display:none; }
-  .mobile-file-size { display:block; margin:4px 0 0; white-space:nowrap; }
-  .download-option { padding:10px; gap:6px; flex-wrap:wrap; }
+  .file-row:has(.file-type-icon) { padding-left:0; }
+  .entry-name .file-type-icon { display:none; }
+  .mobile-file-size { display:block; margin:4px 0 0; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .download-option { padding:12px; gap:6px; flex-wrap:wrap; }
+  .dialog-chip { min-height:44px; }
 }
 </style>

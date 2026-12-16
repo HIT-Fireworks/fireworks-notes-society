@@ -6,11 +6,65 @@ export const archiveLimit = 50 * MiB;
 export const archiveCount = 20;
 export const fileKey = (file: ResourceFile) => `${file.repoId}:${file.commit}:${file.path}`;
 
-export function previewKind(name: string) {
+export type PreviewKind = "pdf" | "image" | "markdown" | "text" | "archive";
+
+export function previewKind(name: string): PreviewKind | undefined {
   if (/\.pdf$/i.test(name)) return "pdf";
   if (/\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(name)) return "image";
   if (/\.(md|markdown)$/i.test(name)) return "markdown";
-  if (/\.(txt|csv|tsv|json|py|c|cpp|h|java|html|js|ts|rs|tex|log|sh|css|xml|ya?ml)$/i.test(name)) return "text";
+  if (/\.zip$/i.test(name)) return "archive";
+  if (/\.(txt|csv|tsv|json|py|c|cpp|cc|h|hpp|java|html|js|mjs|cjs|ts|mts|tsx|jsx|vue|rs|go|kt|swift|tex|bib|cls|sty|log|sh|bash|zsh|bat|ps1|css|scss|xml|ya?ml|toml|ini|conf|sql|m|r)$/i.test(name)) return "text";
+}
+
+export function previewMimeType(name: string): string {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  const map: Record<string, string> = {
+    png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+    webp: "image/webp", gif: "image/gif", bmp: "image/bmp", avif: "image/avif",
+  };
+  return map[ext] ?? "application/octet-stream";
+}
+
+export function codeLanguageLabel(name: string): string {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  const labels: Record<string, string> = {
+    py: "Python", c: "C", cpp: "C++", cc: "C++", h: "C/C++ Header", hpp: "C++ Header",
+    tex: "LaTeX", bib: "BibTeX", json: "JSON", js: "JavaScript", ts: "TypeScript",
+    java: "Java", rs: "Rust", go: "Go", sh: "Shell", html: "HTML", css: "CSS",
+    xml: "XML", yml: "YAML", yaml: "YAML", toml: "TOML", sql: "SQL", csv: "CSV", txt: "纯文本", m: "MATLAB",
+  };
+  return labels[ext] ?? (ext ? ext.toUpperCase() : "文本");
+}
+
+export interface ZipEntrySummary {
+  name: string;
+  size: number;
+  compressedSize: number;
+  isDir: boolean;
+}
+
+// Header-only ZIP listing via fflate Unzip without calling file.start() — zero decompression, zero execution.
+export async function listZipEntries(bytes: Uint8Array): Promise<{ entries: ZipEntrySummary[]; totalBytes: number; truncated: boolean }> {
+  const { Unzip } = await import("fflate");
+  const entries: ZipEntrySummary[] = [];
+  let totalBytes = 0;
+  let truncated = false;
+  const maxEntries = 2000;
+  const unzipper = new Unzip();
+  unzipper.onfile = (entry) => {
+    const isDir = entry.name.endsWith("/");
+    const size = typeof entry.originalSize === "number" && Number.isFinite(entry.originalSize) ? entry.originalSize : 0;
+    const compressedSize = typeof entry.size === "number" && Number.isFinite(entry.size) ? entry.size : 0;
+    if (!isDir) totalBytes += size;
+    if (entries.length < maxEntries) {
+      entries.push({ name: entry.name, size, compressedSize, isDir });
+    } else {
+      truncated = true;
+    }
+  };
+  unzipper.push(bytes, true);
+  entries.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, "zh-CN"));
+  return { entries, totalBytes, truncated };
 }
 
 export function fileLocation(origin: string, file: ResourceFile, page = 1) {

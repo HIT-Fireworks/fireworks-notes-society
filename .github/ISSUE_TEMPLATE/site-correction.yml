@@ -1,0 +1,31 @@
+name: 网页内容与功能纠错
+description: 反馈页面排版异常、文件预览问题、搜索漏召回或失效链接
+title: "[网页纠错] "
+labels: ["bug"]
+body:
+  - type: input
+    id: url
+    attributes:
+      label: 问题页面链接
+      placeholder: https://fireworks.jwyihao.top/courses/22MA15023
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 问题类型
+      options:
+        - 文件预览或下载异常
+        - 页面排版 / 暗色模式 / 手机端显示问题
+        - 搜索或筛选结果异常
+        - 文案错误或失效链接
+        - 其他问题
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 问题描述与复现步骤
+      placeholder: 描述你点击了什么、看到了什么以及期望的结果，可附设备型号或浏览器版本（请勿包含个人隐私信息）。
+    validations:
+      required: true

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { unzipSync } from "fflate";
-import { archivePlan, fileLocation, MiB, packageFiles, previewKind, readFileBytes } from "../.vitepress/theme/file-actions.ts";
-import { courseFromPath, detailHref, feedbackHref, siteOrigin } from "../.vitepress/theme/course-location.ts";
+import { unzipSync, zipSync } from "fflate";
+import { archivePlan, fileLocation, listZipEntries, MiB, packageFiles, previewKind, readFileBytes } from "../.vitepress/theme/file-actions.ts";
+import { arrangementCorrectionHref, copyrightFeedbackHref, courseFromPath, detailHref, feedbackHref, siteCorrectionHref, siteOrigin, webUploadHref } from "../.vitepress/theme/course-location.ts";
 import { decoratePage, pageMetadata } from "../.vitepress/theme/site-pages.ts";
+import { renderUpdatesRss, type SiteUpdatesData } from "../.vitepress/theme/site-updates.ts";
 import { type FilterRows } from "../.vitepress/theme/course-filters.ts";
 import { searchCourses } from "../.vitepress/theme/course-search.ts";
 import type { SearchOptions } from "../.vitepress/theme/search/search-engine.ts";
@@ -113,4 +114,54 @@ test("ZIP 核对原字节、中文路径及跨仓同路径；截断和超量不�
     await assert.rejects(packageFiles([a], signal.signal, () => {}), { name: "AbortError" });
     assert.equal(requests.length, 4);
   } finally { globalThis.fetch = savedFetch; }
+});
+
+test("扩展预览支持 ZIP 目录清单且不解压执行；分流投稿链接与帮助页元数据完整", async () => {
+  assert.equal(previewKind("压缩包.ZIP"), "archive");
+  const zipBytes = zipSync({
+    "docs/intro.md": new TextEncoder().encode("# 简介"),
+    "src/main.py": new TextEncoder().encode("print(42)"),
+  });
+  const listed = await listZipEntries(zipBytes);
+  assert.equal(listed.truncated, false);
+  assert.equal(listed.entries.length, 2);
+  assert.equal(listed.totalBytes, new TextEncoder().encode("# 简介").byteLength + 9);
+  assert.deepEqual(listed.entries.map((e) => e.name), ["docs/intro.md", "src/main.py"]);
+
+  const course = sample("22MA15023");
+  assert.equal(webUploadHref("22MA15017"), "https://github.com/HIT-Fireworks/22MA15017/upload/main");
+  assert.ok(siteCorrectionHref(course).includes("template=site-correction.yml"));
+  assert.ok(arrangementCorrectionHref(course).includes("template=arrangement-correction.yml"));
+  assert.equal(copyrightFeedbackHref(), "/privacy/#copyright");
+
+  const meta = pageMetadata({ courses: [course], plans: [], planFiles: {}, schools: [], terms: [], entryCohorts: [], planVersions: [], offeringColleges: [], filterRows: {} });
+  for (const [pageFile, keyword] of [
+    ["contribute/index.md", "投稿"],
+    ["help/index.md", "帮助"],
+    ["about/index.md", "关于薪火笔记社"],
+    ["privacy/index.md", "隐私"],
+    ["updates/index.md", "更新"],
+  ] as const) {
+    const info = meta(pageFile, "");
+    assert.ok(info.title.includes(keyword), `${pageFile}: ${info.title}`);
+  }
+
+  const sampleUpdates: SiteUpdatesData = {
+    generatedAt: "2026-12-14T08:38:43.285Z",
+    registry: { repository: "HIT-Fireworks/fireworks-course-registry-v2", commit: "666f290", generation: 7 },
+    stats: { courseCount: 16644, materialCourseCount: 2045, planCount: 4619, repositoryCount: 251, activeRepositoryCount: 74, fileCount: 593 },
+    items: [{
+      id: "plan-1",
+      kind: "plan",
+      badge: "计划修订",
+      title: "测试 & 同步",
+      summary: "覆盖 16,644 门课",
+      date: "2026-12-14T08:38:43.285Z",
+      href: "/courses/",
+    }],
+  };
+  const rss = renderUpdatesRss(sampleUpdates);
+  assert.ok(rss.includes("<rss version=\"2.0\""));
+  assert.ok(rss.includes("<title>[计划修订] 测试 &amp; 同步</title>"));
+  assert.ok(rss.includes(`${siteOrigin}/feed.xml`));
 });
