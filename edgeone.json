@@ -1,6 +1,6 @@
 {
-  "buildCommand": "bun run docs:build && if [ -n \"$EO_PAGES_COMMIT_SHA\" ]; then rm -rf -- node_modules .vitepress/cache; fi && mkdir -p .edgeone && test ! -e .edgeone/assets && mv .vitepress/dist .edgeone/assets",
-  "installCommand": "bun install --frozen-lockfile",
+  "buildCommand": "if [ -n \"$EO_PAGES_COMMIT_SHA\" ]; then rm -rf -- node_modules/happy-dom node_modules/prettier node_modules/vitest node_modules/@vue/test-utils node_modules/vue-tsc node_modules/@types; fi && FIREWORKS_PRUNE_COURSE_DETAILS=1 bun run docs:build && if [ -n \"$EO_PAGES_COMMIT_SHA\" ]; then rm -rf -- node_modules .vitepress/cache; fi && mkdir -p .edgeone && test ! -e .edgeone/assets && mv .vitepress/dist .edgeone/assets",
+  "installCommand": "bun install --frozen-lockfile --cache-dir .vitepress/cache/edgeone-bun && rm -rf -- .vitepress/cache/edgeone-bun",
   "outputDirectory": ".edgeone/assets",
   "nodeVersion": "22.11.0",
   "redirects": [

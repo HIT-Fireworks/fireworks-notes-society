@@ -95,17 +95,27 @@ export function getCourseCatalogDirectory(): CourseCatalogDirectory {
   return prepared.catalog ??= JSON.parse(readFileSync(path.join(prepared.directory, "course-catalog.json"), "utf8"));
 }
 
+async function movePreparedEntry(source: string, target: string): Promise<void> {
+  await rm(target, { recursive: true, force: true });
+  try {
+    await rename(source, target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "EXDEV") throw error;
+    await cp(source, target, { recursive: true });
+  }
+}
+
 export async function publishPreparedCourseCatalog(outDir: string, mpa: boolean): Promise<void> {
   const prepared = buildState[buildStateKey];
   if (!prepared) throw new Error("课程构建数据尚未准备完成");
   try {
-    await cp(path.join(prepared.directory, "course-catalog.json"), path.join(outDir, "course-catalog.json"));
-    await cp(path.join(prepared.directory, "course-plans"), path.join(outDir, "course-plans"), { recursive: true });
-    await cp(path.join(prepared.directory, "course-titles"), path.join(outDir, "course-titles"), { recursive: true });
-    await cp(path.join(prepared.directory, "resource-tree"), path.join(outDir, "resource-tree"), { recursive: true });
+    await movePreparedEntry(path.join(prepared.directory, "course-catalog.json"), path.join(outDir, "course-catalog.json"));
+    await movePreparedEntry(path.join(prepared.directory, "course-plans"), path.join(outDir, "course-plans"));
+    await movePreparedEntry(path.join(prepared.directory, "course-titles"), path.join(outDir, "course-titles"));
+    await movePreparedEntry(path.join(prepared.directory, "resource-tree"), path.join(outDir, "resource-tree"));
     // Keep the mutable release manifest outside the versioned tree route.
     await rename(path.join(outDir, "resource-tree/resource-build-meta.json"), path.join(outDir, "site-release.json"));
-    if (!mpa) await cp(path.join(prepared.directory, "course-details"), path.join(outDir, "course-details"), { recursive: true });
+    if (!mpa) await movePreparedEntry(path.join(prepared.directory, "course-details"), path.join(outDir, "course-details"));
   } finally { delete buildState[buildStateKey]; await rm(prepared.directory, { recursive: true, force: true }); }
 }
 
@@ -168,7 +178,7 @@ export function courseCatalogDeliveryPlugin(): Plugin {
       }
       if (id !== resolvedId) return;
       const check = `if (!/^[a-f0-9]{64}\\.json$/.test(file)) throw new Error("课程详情地址无效");`;
-      if (options?.ssr) return `import { readFile } from "node:fs/promises";export async function loadCourseDetail(file){${check}return JSON.parse(await readFile(${JSON.stringify(path.join(buildState[buildStateKey]?.directory ?? outputDirectory, "course-details") + path.sep)}+file,"utf8"));}`;
+      if (options?.ssr) return `import { readFile, unlink } from "node:fs/promises";export async function loadCourseDetail(file){${check}const full=${JSON.stringify(path.join(buildState[buildStateKey]?.directory ?? outputDirectory, "course-details") + path.sep)}+file;const data=JSON.parse(await readFile(full,"utf8"));if(process.env.FIREWORKS_PRUNE_COURSE_DETAILS==="1")await unlink(full).catch(()=>{});return data;}`;
       return `export async function loadCourseDetail(file){${check}const response=await fetch("/course-details/"+file);if(!response.ok)throw new Error("课程详情加载失败："+response.status);return response.json();}`;
     },
   };
