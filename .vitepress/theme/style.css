@@ -55,11 +55,10 @@
   --vp-c-default-3: var(--vp-c-gray-3);
   --vp-c-default-soft: var(--vp-c-gray-soft);
 
-  /* Accessible 薪火红 palette (WCAG AA on light & dark surfaces) */
-  --vp-c-brand-1: #d94330;
-  --vp-c-brand-2: #e5533f;
-  --vp-c-brand-3: #d94330;
-  --vp-c-brand-soft: rgba(217, 67, 48, 0.09);
+  --vp-c-brand-1: #ff6a57;
+  --vp-c-brand-2: #ff6a57;
+  --vp-c-brand-3: #ff6a57;
+  --vp-c-brand-soft: var(--vp-c-indigo-soft);
 
   --vp-c-tip-1: var(--vp-c-brand-1);
   --vp-c-tip-2: var(--vp-c-brand-2);
@@ -75,30 +74,6 @@
   --vp-c-danger-2: var(--vp-c-red-2);
   --vp-c-danger-3: var(--vp-c-red-3);
   --vp-c-danger-soft: var(--vp-c-red-soft);
-}
-
-.dark {
-  --vp-c-brand-1: #ff7b6b;
-  --vp-c-brand-2: #ff6a57;
-  --vp-c-brand-3: #e04a36;
-  --vp-c-brand-soft: rgba(255, 106, 87, 0.16);
-}
-
-/* Chinese reading typography & dark-mode readability */
-body {
-  font-size: 16px;
-  line-height: 1.7;
-  -webkit-font-smoothing: antialiased;
-}
-
-.vp-doc {
-  font-size: 16px;
-  line-height: 1.72;
-}
-
-.vp-doc p,
-.vp-doc li {
-  line-height: 1.72;
 }
 
 /* Hide empty Last updated tags if a page lacks git timestamp */
@@ -347,4 +322,85 @@ body {
 
 .DocSearch {
   --docsearch-primary-color: var(--vp-c-brand-1) !important;
+}
+
+/**
+ * Native VPNavScreen overlay hydrated in MPA mode (< 768px)
+ * Mirrors VitePress default theme VPNavScreen / VPNavScreenMenuLink / VPNavScreenAppearance.
+ * -------------------------------------------------------------------------- */
+.VPNavScreen[data-vp-mpa-screen] {
+  position: fixed;
+  top: calc(var(--vp-nav-height) + var(--vp-layout-top-height, 0px));
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 0 32px;
+  width: 100%;
+  background-color: var(--vp-nav-screen-bg-color);
+  overflow-y: auto;
+  transition: background-color 0.25s;
+  pointer-events: auto;
+}
+
+.VPNavScreen[data-vp-mpa-screen][hidden] {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .VPNavScreen[data-vp-mpa-screen] {
+    display: none;
+  }
+}
+
+.VPNavScreen[data-vp-mpa-screen] .container {
+  margin: 0 auto;
+  padding: 24px 0 96px;
+  max-width: 288px;
+}
+
+.VPNavScreen[data-vp-mpa-screen] .VPNavScreenMenuLink {
+  display: block;
+  border-bottom: 1px solid var(--vp-c-divider);
+  padding: 12px 0 11px;
+  line-height: 24px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--vp-c-text-1);
+  transition: border-color 0.25s, color 0.25s;
+}
+
+.VPNavScreen[data-vp-mpa-screen] .VPNavScreenMenuLink:hover,
+.VPNavScreen[data-vp-mpa-screen] .VPNavScreenMenuLink.active {
+  color: var(--vp-c-brand-1);
+}
+
+.VPNavScreen[data-vp-mpa-screen] .menu + .appearance {
+  margin-top: 24px;
+}
+
+.VPNavScreen[data-vp-mpa-screen] .VPNavScreenAppearance {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-radius: 8px;
+  padding: 12px 14px 12px 16px;
+  background-color: var(--vp-c-bg-soft);
+}
+
+.VPNavScreen[data-vp-mpa-screen] .VPNavScreenAppearance .text {
+  margin: 0;
+  line-height: 24px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--vp-c-text-2);
+}
+
+.VPNavScreen[data-vp-mpa-screen] .appearance + .social-links,
+.VPNavScreen[data-vp-mpa-screen] .menu + .social-links {
+  margin-top: 16px;
+}
+
+.VPNavScreen[data-vp-mpa-screen] .VPNavScreenSocialLinks {
+  display: flex;
+  justify-content: center;
 }

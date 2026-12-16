@@ -1,5 +1,6 @@
-import { createSSRApp } from "vue";
-import SiteHeader from "./components/SiteHeader.vue";
+import { createApp } from "vue";
+import CourseQuickSearch from "./components/CourseQuickSearch.vue";
+import { initVPNavMpa } from "./vp-nav-mpa";
 import {
   clearAllLocalPreferences,
   clearRememberedPlan,
@@ -14,8 +15,26 @@ import {
 } from "./course-location";
 import { loadCourseCatalog, loadCoursePlan } from "./course-catalog-client";
 
-const header = document.getElementById("site-navigation");
-if (header) createSSRApp(SiteHeader).mount(header);
+type QuickSearchHandle = {
+  open: () => void;
+  close: () => void;
+  isOpen: () => boolean;
+};
+
+let quickSearchHandle: QuickSearchHandle | undefined;
+function ensureQuickSearch(): QuickSearchHandle {
+  if (quickSearchHandle) return quickSearchHandle;
+  const host = document.createElement("div");
+  host.id = "fw-quick-search-root";
+  document.body.appendChild(host);
+  quickSearchHandle = createApp(CourseQuickSearch).mount(host) as unknown as QuickSearchHandle;
+  return quickSearchHandle;
+}
+
+initVPNavMpa({
+  onOpenSearch: () => ensureQuickSearch().open(),
+  isSearchOpen: () => quickSearchHandle?.isOpen() ?? false,
+});
 
 function formatRememberedPlanTitle(plan: RememberedPlan): string {
   const cohort = plan.sourceKind === "execution"

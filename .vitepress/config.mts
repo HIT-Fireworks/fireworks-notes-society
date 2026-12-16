@@ -36,9 +36,9 @@ export default ({ command }: ConfigEnv) => {
     head: [
       ["link", { rel: "icon", href: "/logo.png" }],
       ["link", { rel: "alternate", type: "application/rss+xml", title: "薪火笔记社更新订阅", href: "/feed.xml" }],
-      ["link", { rel: "stylesheet", href: "/assets/style.css?v=20" }],
-      ["script", { type: "module", src: "/assets/site.js?v=20" }],
-      ["script", { type: "module", src: "/assets/course-resource.js?v=20" }],
+      ["link", { rel: "stylesheet", href: "/assets/style.css?v=21" }],
+      ["script", { type: "module", src: "/assets/site.js?v=21" }],
+      ["script", { type: "module", src: "/assets/course-resource.js?v=21" }],
     ],
     buildConcurrency: 8,
     vite: {
@@ -57,6 +57,32 @@ export default ({ command }: ConfigEnv) => {
       await copyFile(resolve("node_modules/pdfjs-dist/build/pdf.worker.min.mjs"), resolve(siteConfig.outDir, "assets/pdf.worker.min.js"));
     },
     themeConfig: {
+      // https://vitepress.dev/reference/default-theme-config
+      search: {
+        provider: "local",
+        options: {
+          miniSearch: {
+            options: {
+              tokenize: (text: string, fieldName?: string | undefined) =>
+                Array.from(
+                  new Intl.Segmenter("cn", { granularity: "word" }).segment(
+                    text,
+                  ),
+                )
+                  .filter((segment) => segment.isWordLike)
+                  .map((segment) => segment.segment),
+            },
+          },
+        },
+      },
+
+      nav: [
+        { text: "主页", link: "/" },
+        { text: "课程中心", link: "/courses/", activeMatch: "/courses/" },
+        { text: "笔记", link: "/lessons", activeMatch: "/lessons" },
+        { text: "友站和其他资源", link: "/friends", activeMatch: "/friends" },
+      ],
+
       sidebar: generateSidebar([
         {
           resolvePath: "/",
@@ -84,9 +110,17 @@ export default ({ command }: ConfigEnv) => {
       footer: {
         message: `Released under the MPL-2.0 license
 ⚠️ 重要声明：本项目内所有电子教材资源均来源于 Z-Library 公开共享平台，仅作个人学习交流使用，不用于商业牟利。`,
-        copyright:
-          'Copyright © 2024-present, 薪火笔记社. CC BY-NC-SA 4.0 · <a href="/help/">帮助</a> · <a href="/contribute/">投稿</a> · <a href="/privacy/">隐私与版权</a>',
+        copyright: "Copyright © 2024-present, 薪火笔记社. CC BY-NC-SA 4.0",
       },
+
+      socialLinks: [
+        {
+          icon: "github",
+          link: "https://github.com/HIT-Fireworks/fireworks-notes-society",
+        },
+      ],
+
+      logo: "/logo.png",
 
       editLink: {
         pattern:
